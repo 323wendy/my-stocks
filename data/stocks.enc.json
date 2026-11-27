@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "app": "나만의 주식 기록",
+  "alg": "AES-GCM",
+  "kdf": "PBKDF2-SHA256",
+  "iter": 310000,
+  "salt": "Oy7CI93Y0FSKghsECOi6Iw==",
+  "iv": "LxRjp34TyKNiwwAd",
+  "data": "wQ1ZSOS5801hCrAdRH5cOKw/FxgtYMjqUfb6YwVEPaCL0fR/qVGZuhuF2TcJMpnRHWk3Eyoo3BehcsDcgkX9VemiVHuoG8hjpVR1MoEocO0Gj9oSaKOEfEOhzXNwjYwA5UmTgV221E63Feqar9Pk01jranKOh2DqAZvDlahnW+mLbBx71HNle6GrHZx5BfnvpkIfGsJiTEz0l1lcA2l1p3sd4vMlheuvU6tWyKX1fVQo94wT0IbvjxYnIrKpipfYivRQLoFylqjenize4WQbGGPHP9lJ+DtAoIZc9mIVwQn1t0tm66FR98fqiW+q3AuC739spXM3Tuq0pgjL0+T9pwUnbQVP1cLfPDJXOx1ALVkQoTbVOfGg7wHNsLgn4a2Zr+H9Of+zjHdQGUE=",
+  "count": 0,
+  "updatedAt": "2026-11-27T13:44:16.131889Z"
+}

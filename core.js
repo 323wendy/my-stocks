@@ -1,0 +1,779 @@
+/* ============================================================
+   나만의 주식 기록 — 데이터 로직 (DOM을 쓰지 않는 순수 함수 모음)
+
+   · 계좌: 메리츠 · 키움 · 삼성 · ISA · IRP · 연금저축 (+ 추가 가능)
+   · 매매(trades) / 입출금(cashflows) / 월별 자본 스냅샷(snapshots)
+   · 화면에서는 항상 '전체' 합산과 계좌별 보기를 함께 씁니다.
+   ============================================================ */
+(function (root) {
+  'use strict';
+
+  var APP = '나만의 주식 기록';
+  var ACCOUNTS = ['메리츠', '키움', '삼성', 'ISA', 'IRP', '연금저축'];
+  var ALL = '전체';
+  var DEFAULT_FX = 1380;          /* 달러/원 기본 환율 (설정에서 바꿀 수 있어요) */
+  var SIDES = { BUY: 'buy', SELL: 'sell' };
+  var CASH = { IN: 'deposit', OUT: 'withdraw' };
+
+  /* ---------------- 작은 도우미 ---------------- */
+
+  function pad(n) { return n < 10 ? '0' + n : String(n); }
+
+  function newId(prefix) {
+    if (root.crypto && typeof root.crypto.randomUUID === 'function') {
+      try { return root.crypto.randomUUID(); } catch (e) { /* below */ }
+    }
+    return (prefix || 'x') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function str(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim();
+  }
+
+  function toNumber(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    var s = str(v).replace(/[\s,]/g, '').replace(/[₩$원]/g, '');
+    if (!s) return 0;
+    var n = Number(s);
+    return isFinite(n) ? n : 0;
+  }
+
+  function round(n, digits) {
+    var p = Math.pow(10, digits || 0);
+    return Math.round((Number(n) || 0) * p) / p;
+  }
+
+  function firstOf(obj, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj[keys[i]];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return '';
+  }
+
+  /* "2026.9.17", "2026년 9월 17일", "2026-09-17T…" → "2026-09-17" */
+  function toDate(v) {
+    var s = str(v);
+    if (!s) return '';
+    var m = s.match(/(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]?\s*(\d{1,2})?/);
+    if (m) {
+      var y = Number(m[1]);
+      var mo = m[3] ? Number(m[2]) : 1;
+      var d = m[3] ? Number(m[3]) : 1;
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return y + '-' + pad(mo) + '-' + pad(d);
+    }
+    var t = Date.parse(s);
+    if (!isNaN(t)) {
+      var dt = new Date(t);
+      return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate());
+    }
+    return '';
+  }
+
+  function todayISO() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function thisMonth() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  /* 날짜 · 월 · "2026.11" 어느 것이든 "2026-11"로 */
+  function monthOf(v) {
+    var s = str(v);
+    if (!s) return '';
+    var m = s.match(/(\d{4})\s*[-./년]\s*(\d{1,2})/);
+    if (m) {
+      var mo = Number(m[2]);
+      if (mo >= 1 && mo <= 12) return m[1] + '-' + pad(mo);
+    }
+    return '';
+  }
+
+  function lastDayOfMonth(month) {
+    var p = month.split('-');
+    var y = Number(p[0]);
+    var m = Number(p[1]);
+    if (!y || !m) return 31;
+    return new Date(y, m, 0).getDate();
+  }
+
+  function monthEnd(month) {
+    return month + '-' + pad(lastDayOfMonth(month));
+  }
+
+  function addMonths(month, n) {
+    var p = month.split('-');
+    var y = Number(p[0]);
+    var m = Number(p[1]) - 1 + n;
+    y += Math.floor(m / 12);
+    m = ((m % 12) + 12) % 12;
+    return y + '-' + pad(m + 1);
+  }
+
+  function monthRange(from, to) {
+    var out = [];
+    if (!from || !to || from > to) return out;
+    var cur = from;
+    var guard = 0;
+    while (cur <= to && guard++ < 600) {
+      out.push(cur);
+      cur = addMonths(cur, 1);
+    }
+    return out;
+  }
+
+  function monthLabel(month) {
+    if (!month) return '';
+    return month.slice(0, 4) + '.' + month.slice(5, 7);
+  }
+
+  function monthLabelKo(month) {
+    if (!month) return '';
+    return month.slice(0, 4) + '년 ' + Number(month.slice(5, 7)) + '월';
+  }
+
+  function dayLabel(date) {
+    if (!date) return '';
+    return Number(date.slice(5, 7)) + '/' + Number(date.slice(8, 10));
+  }
+
+  /* ---------------- 모양 맞추기 ---------------- */
+
+  function normalizeSide(v) {
+    var s = str(v).toLowerCase();
+    if (/매도|sell|sold|팔|out/.test(s)) return SIDES.SELL;
+    return SIDES.BUY;
+  }
+
+  function normalizeCashType(v) {
+    var s = str(v).toLowerCase();
+    if (/출금|withdraw|인출|빼|out|-/.test(s)) return CASH.OUT;
+    return CASH.IN;
+  }
+
+  function normalizeCurrency(v) {
+    var s = str(v).toUpperCase();
+    if (/USD|달러|\$/.test(s)) return 'USD';
+    return 'KRW';
+  }
+
+  function normalizeTrade(raw, settings) {
+    if (!raw || typeof raw !== 'object') return null;
+    var symbol = str(firstOf(raw, ['symbol', 'ticker', 'code', '종목코드', '티커'])).toUpperCase();
+    var name = str(firstOf(raw, ['name', 'title', '종목명', '종목']));
+    var date = toDate(firstOf(raw, ['date', 'tradeDate', '날짜', '거래일']));
+    var account = str(firstOf(raw, ['account', '계좌']));
+    var price = toNumber(firstOf(raw, ['price', '단가', '매수단가', 'avgPrice']));
+    var qty = toNumber(firstOf(raw, ['qty', 'quantity', '수량', 'shares']));
+    var currency = normalizeCurrency(firstOf(raw, ['currency', '통화']));
+    var fx = toNumber(firstOf(raw, ['fx', 'exchangeRate', '환율']));
+    if (!date || !account || (!symbol && !name) || price <= 0 || qty <= 0) return null;
+    if (currency !== 'USD') fx = 1;
+    if (currency === 'USD' && fx <= 0) fx = (settings && settings.usdRate) || DEFAULT_FX;
+    var item = {
+      id: str(firstOf(raw, ['id', '_id', 'key'])) || newId('t'),
+      date: date,
+      account: account,
+      side: normalizeSide(firstOf(raw, ['side', 'type', '구분', '매매'])),
+      symbol: symbol,
+      name: name,
+      currency: currency,
+      price: price,
+      qty: qty,
+      fx: fx,
+      memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
+      createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
+      updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
+    };
+    if (item.side === SIDES.SELL && toNumber(raw.fee) > 0) item.fee = toNumber(raw.fee);
+    if (raw.fee !== undefined && toNumber(raw.fee) > 0) item.fee = toNumber(raw.fee);
+    return item;
+  }
+
+  function normalizeCashflow(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var date = toDate(firstOf(raw, ['date', '날짜', '입금일']));
+    var account = str(firstOf(raw, ['account', '계좌']));
+    var amount = Math.abs(toNumber(firstOf(raw, ['amount', '금액', 'value'])));
+    if (!date || !account || amount <= 0) return null;
+    return {
+      id: str(firstOf(raw, ['id', '_id', 'key'])) || newId('c'),
+      date: date,
+      account: account,
+      type: normalizeCashType(firstOf(raw, ['type', '구분', 'kind'])),
+      amount: amount,
+      memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
+      createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
+      updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
+    };
+  }
+
+  function normalizeSnapshot(raw, accounts) {
+    if (!raw || typeof raw !== 'object') return null;
+    var month = monthOf(firstOf(raw, ['month', '월', 'date']));
+    if (!month) return null;
+    var mode = str(raw.mode) === 'total' ? 'total' : 'accounts';
+    var map = {};
+    var src = raw.accounts && typeof raw.accounts === 'object' ? raw.accounts : {};
+    Object.keys(src).forEach(function (name) {
+      var v = src[name] || {};
+      var value = toNumber(firstOf(v, ['value', '평가금', '평가금액', 'eval']));
+      var cash = toNumber(firstOf(v, ['cash', '현금', '예수금']));
+      if (value || cash) map[name] = { value: value, cash: cash };
+    });
+    var total = toNumber(raw.total);
+    var cash = toNumber(raw.cash);
+    if (mode === 'accounts') {
+      total = 0; cash = 0;
+      Object.keys(map).forEach(function (k) { total += map[k].value + map[k].cash; cash += map[k].cash; });
+    } else {
+      if (!total && !cash) {
+        /* 총액도 비어 있으면 계좌별 합계로 되돌립니다. */
+        var sum = 0, csum = 0;
+        Object.keys(map).forEach(function (k) { sum += map[k].value + map[k].cash; csum += map[k].cash; });
+        if (sum) { mode = 'accounts'; total = sum; cash = csum; }
+      }
+    }
+    if (!total && !cash && !Object.keys(map).length) return null;
+    return {
+      month: month,
+      mode: mode,
+      accounts: map,
+      total: total,
+      cash: cash,
+      memo: str(raw.memo),
+      createdAt: str(raw.createdAt) || new Date().toISOString(),
+      updatedAt: str(raw.updatedAt) || new Date().toISOString()
+    };
+  }
+
+  function emptyData() {
+    return {
+      app: APP,
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      accounts: ACCOUNTS.slice(),
+      settings: { usdRate: DEFAULT_FX },
+      trades: [],
+      cashflows: [],
+      snapshots: [],
+      deleted: { trades: {}, cashflows: {}, snapshots: {} }
+    };
+  }
+
+  function uniqueAccounts(list, extra) {
+    var out = [];
+    var seen = {};
+    function add(name) {
+      name = str(name);
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      out.push(name);
+    }
+    ACCOUNTS.forEach(add);
+    (list || []).forEach(add);
+    (extra || []).forEach(add);
+    return out;
+  }
+
+  function normalizeDeleted(raw) {
+    var out = { trades: {}, cashflows: {}, snapshots: {} };
+    raw = raw && typeof raw === 'object' ? raw : {};
+    ['trades', 'cashflows', 'snapshots'].forEach(function (k) {
+      var src = raw[k];
+      if (Array.isArray(src)) {
+        src.forEach(function (id) { if (id) out[k][str(id)] = new Date().toISOString(); });
+      } else if (src && typeof src === 'object') {
+        Object.keys(src).forEach(function (id) { out[k][id] = str(src[id]) || new Date().toISOString(); });
+      }
+    });
+    return out;
+  }
+
+  function normalizeData(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    var settings = {
+      usdRate: toNumber(raw.settings && raw.settings.usdRate) > 0 ? toNumber(raw.settings.usdRate) : DEFAULT_FX
+    };
+    var trades = [];
+    var seenT = {};
+    (Array.isArray(raw.trades) ? raw.trades : []).forEach(function (t) {
+      var item = normalizeTrade(t, settings);
+      if (!item || seenT[item.id]) return;
+      seenT[item.id] = true;
+      trades.push(item);
+    });
+    var cashflows = [];
+    var seenC = {};
+    (Array.isArray(raw.cashflows) ? raw.cashflows : []).forEach(function (c) {
+      var item = normalizeCashflow(c);
+      if (!item || seenC[item.id]) return;
+      seenC[item.id] = true;
+      cashflows.push(item);
+    });
+    var accountNames = [];
+    trades.forEach(function (t) { accountNames.push(t.account); });
+    cashflows.forEach(function (c) { accountNames.push(c.account); });
+    var snapshots = [];
+    var seenS = {};
+    (Array.isArray(raw.snapshots) ? raw.snapshots : []).forEach(function (s) {
+      var item = normalizeSnapshot(s, accountNames);
+      if (!item || seenS[item.month]) return;
+      seenS[item.month] = true;
+      snapshots.push(item);
+    });
+    snapshots.sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+    if (snapshots.length) snapshots.forEach(function (s) { Object.keys(s.accounts).forEach(function (n) { accountNames.push(n); }); });
+
+    return {
+      app: APP,
+      version: 1,
+      updatedAt: str(raw.updatedAt) || new Date().toISOString(),
+      accounts: uniqueAccounts(Array.isArray(raw.accounts) ? raw.accounts : [], accountNames),
+      settings: settings,
+      trades: trades,
+      cashflows: cashflows,
+      snapshots: snapshots,
+      deleted: normalizeDeleted(raw.deleted)
+    };
+  }
+
+  function stamp(item) {
+    var copy = {};
+    Object.keys(item).forEach(function (k) { copy[k] = item[k]; });
+    copy.updatedAt = new Date().toISOString();
+    if (!copy.createdAt) copy.createdAt = copy.updatedAt;
+    return copy;
+  }
+
+  function timeOf(item) {
+    if (!item) return 0;
+    var t = Date.parse(str(item.updatedAt || item.createdAt));
+    return isNaN(t) ? 0 : t;
+  }
+
+  /* ---------------- 보유 · 거래 계산 ---------------- */
+
+  function tradesOf(data, account) {
+    var list = (data && data.trades) || [];
+    if (account && account !== ALL) list = list.filter(function (t) { return t.account === account; });
+    return list.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      var ta = timeOf(a), tb = timeOf(b);
+      if (ta !== tb) return tb - ta;
+      return String(a.id) < String(b.id) ? 1 : -1;
+    });
+  }
+
+  function tradesChronological(data, account) {
+    return tradesOf(data, account).slice().reverse();
+  }
+
+  /* 매수·매도를 날짜 순서로 따라가며 계좌·종목별 보유 현황을 만듭니다.
+     · 평균 매수단가는 통화 그대로(USD는 달러) 계산하고,
+     · 매수금액(원)은 거래 때 적은 환율(fx)로 계산한 원화 원가입니다. */
+  function holdings(data, account) {
+    var map = {};
+    var order = [];
+    tradesChronological(data, account).forEach(function (t) {
+      var key = t.account + '|' + t.currency + '|' + (t.symbol || t.name);
+      if (!map[key]) {
+        map[key] = {
+          key: key,
+          account: t.account,
+          currency: t.currency,
+          symbol: t.symbol,
+          name: t.name,
+          qty: 0,
+          nativeCost: 0,
+          krwCost: 0,
+          firstDate: t.date,
+          lastDate: t.date
+        };
+        order.push(key);
+      }
+      var h = map[key];
+      h.lastDate = t.date;
+      if (t.symbol && !h.symbol) h.symbol = t.symbol;
+      if (t.name && !h.name) h.name = t.name;
+      var qty = t.qty;
+      if (t.side === SIDES.SELL) qty = -qty;
+      if (qty > 0) {
+        h.qty += qty;
+        h.nativeCost += t.price * qty;
+        h.krwCost += t.price * qty * (t.currency === 'USD' ? (t.fx || 1) : 1);
+      } else if (h.qty > 0) {
+        var sell = Math.min(h.qty, -qty);
+        var avgNative = h.nativeCost / h.qty;
+        var avgKrw = h.krwCost / h.qty;
+        h.qty -= sell;
+        h.nativeCost -= avgNative * sell;
+        h.krwCost -= avgKrw * sell;
+      }
+      if (h.qty <= 0) {
+        h.qty = 0;
+        h.nativeCost = 0;
+        h.krwCost = 0;
+      }
+    });
+    return order.map(function (k) { return map[k]; })
+      .filter(function (h) { return h.qty > 0; })
+      .map(function (h) {
+        h.avgNative = h.qty ? h.nativeCost / h.qty : 0;
+        h.avgKrw = h.qty ? h.krwCost / h.qty : 0;
+        h.costKRW = h.krwCost;
+        return h;
+      })
+      .sort(function (a, b) { return b.costKRW - a.costKRW; });
+  }
+
+  function holdingsCost(data, account) {
+    return holdings(data, account).reduce(function (sum, h) { return sum + h.costKRW; }, 0);
+  }
+
+  /* 매도 가능 수량(같은 계좌·통화·종목) */
+  function heldQty(data, trade) {
+    if (!trade) return 0;
+    var list = holdings(data, trade.account);
+    var key = trade.account + '|' + trade.currency + '|' + (trade.symbol || trade.name);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].key === key) return list[i].qty + (trade.id && trade._editing ? trade.qty : 0);
+    }
+    return trade.id && trade._editing ? trade.qty : 0;
+  }
+
+  /* ---------------- 현금 입출금 ---------------- */
+
+  function cashflowsOf(data, account) {
+    var list = (data && data.cashflows) || [];
+    if (account && account !== ALL) list = list.filter(function (c) { return c.account === account; });
+    return list.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      var ta = timeOf(a), tb = timeOf(b);
+      if (ta !== tb) return tb - ta;
+      return String(a.id) < String(b.id) ? 1 : -1;
+    });
+  }
+
+  /* 누적 순입금: through가 월이면 그 달 말일까지, 날짜면 그날까지. */
+  function netDeposits(data, opts) {
+    opts = opts || {};
+    var through = opts.through || '';
+    if (/^\d{4}-\d{2}$/.test(through)) through = monthEnd(through);
+    var list = (data && data.cashflows) || [];
+    var sum = 0;
+    list.forEach(function (c) {
+      if (opts.account && opts.account !== ALL && c.account !== opts.account) return;
+      if (through && c.date > through) return;
+      sum += c.type === CASH.OUT ? -c.amount : c.amount;
+    });
+    return sum;
+  }
+
+  function monthlyCashflow(data, account) {
+    var map = {};
+    ((data && data.cashflows) || []).forEach(function (c) {
+      if (account && account !== ALL && c.account !== account) return;
+      var m = c.date.slice(0, 7);
+      if (!map[m]) map[m] = { month: m, deposit: 0, withdraw: 0, net: 0 };
+      if (c.type === CASH.OUT) { map[m].withdraw += c.amount; map[m].net -= c.amount; }
+      else { map[m].deposit += c.amount; map[m].net += c.amount; }
+    });
+    return map;
+  }
+
+  /* ---------------- 스냅샷 · 자산 시계열 ---------------- */
+
+  function snapshotOf(data, month) {
+    var list = (data && data.snapshots) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].month === month) return list[i];
+    return null;
+  }
+
+  /* 계좌별 보기에서 총액만 적어 둔 달은 null (그 달은 계좌별로 나눌 수 없어요). */
+  function snapshotTotals(snap, account) {
+    if (!snap) return null;
+    if (account && account !== ALL) {
+      if (snap.mode !== 'accounts') return null;
+      var a = snap.accounts[account];
+      if (!a) return { value: 0, cash: 0, total: 0 };
+      return { value: a.value || 0, cash: a.cash || 0, total: (a.value || 0) + (a.cash || 0) };
+    }
+    return { value: (snap.total || 0) - (snap.cash || 0), cash: snap.cash || 0, total: snap.total || 0 };
+  }
+
+  function series(data, account) {
+    var snaps = (data && data.snapshots) || [];
+    var rows = [];
+    snaps.forEach(function (s) {
+      var totals = snapshotTotals(s, account);
+      rows.push({ month: s.month, total: totals ? totals.total : null, cash: totals ? totals.cash : null });
+    });
+    var prev = null;
+    return rows.map(function (r) {
+      var monthNet = monthlyCashflow(data, account)[r.month];
+      var net = monthNet ? monthNet.net : 0;
+      var change = r.total !== null && prev !== null ? r.total - prev : null;
+      var investing = change !== null ? change - net : null;
+      var row = {
+        month: r.month,
+        total: r.total,
+        cash: r.cash,
+        netMonth: net,
+        cumulative: netDeposits(data, { account: account, through: r.month }),
+        change: change,
+        investing: investing
+      };
+      if (r.total !== null) prev = r.total;
+      return row;
+    });
+  }
+
+  function summary(data, account) {
+    var rows = series(data, account);
+    var last = null;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].total !== null) { last = rows[i]; break; }
+    }
+    var after = 0;
+    if (last) {
+      ((data && data.cashflows) || []).forEach(function (c) {
+        if (account && account !== ALL && c.account !== account) return;
+        if (c.date.slice(0, 7) > last.month) after += c.type === CASH.OUT ? -c.amount : c.amount;
+      });
+    }
+    var cumulative = last ? last.cumulative : netDeposits(data, { account: account });
+    var total = last ? last.total : null;
+    var pl = total === null ? null : total - cumulative;
+    return {
+      month: last ? last.month : '',
+      total: total,
+      cash: last ? last.cash : 0,
+      cumulative: cumulative,
+      pl: pl,
+      returnPct: (pl !== null && cumulative) ? (pl / Math.abs(cumulative)) * 100 : null,
+      pendingFlows: after,
+      months: rows.length,
+      hasSnapshot: !!last
+    };
+  }
+
+  /* ---------------- 두 기기 합치기 ---------------- */
+
+  function tombstoneTime(map, id) {
+    var t = Date.parse(str(map && map[id]));
+    return isNaN(t) ? 0 : t;
+  }
+
+  function newer(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return timeOf(a) >= timeOf(b) ? a : b;
+  }
+
+  function mergeData(a, b) {
+    var x = normalizeData(a);
+    var y = normalizeData(b);
+    var out = emptyData();
+    out.accounts = uniqueAccounts(x.accounts, y.accounts);
+
+    /* 설정은 이 기기 값을 우선합니다. */
+    out.settings = { usdRate: x.settings.usdRate || y.settings.usdRate };
+
+    out.deleted = { trades: {}, cashflows: {}, snapshots: {} };
+    ['trades', 'cashflows', 'snapshots'].forEach(function (k) {
+      var all = {};
+      [x.deleted[k], y.deleted[k]].forEach(function (m) {
+        Object.keys(m || {}).forEach(function (id) {
+          var t = tombstoneTime(m, id);
+          if (!all[id] || t > Date.parse(all[id])) all[id] = new Date(t).toISOString();
+        });
+      });
+      out.deleted[k] = all;
+    });
+
+    function mergeList(key, idOf) {
+      var map = {};
+      var order = [];
+      [x[key], y[key]].forEach(function (list) {
+        list.forEach(function (item) {
+          var id = idOf(item);
+          if (!map[id]) { map[id] = item; order.push(id); return; }
+          map[id] = newer(map[id], item);
+        });
+      });
+      return order.map(function (id) { return map[id]; })
+        .filter(function (item) {
+          var id = idOf(item);
+          var dt = tombstoneTime(out.deleted[key], id);
+          return !(dt && dt >= timeOf(item));
+        });
+    }
+
+    out.trades = mergeList('trades', function (t) { return t.id; });
+    out.cashflows = mergeList('cashflows', function (c) { return c.id; });
+    out.snapshots = mergeList('snapshots', function (s) { return s.month; })
+      .sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+
+    out.updatedAt = new Date().toISOString();
+    return out;
+  }
+
+  function stableData(data) {
+    var d = normalizeData(data);
+    function sortById(list) {
+      return list.slice().sort(function (a, b) { return String(a.id) < String(b.id) ? -1 : 1; });
+    }
+    return {
+      accounts: d.accounts,
+      settings: d.settings,
+      trades: sortById(d.trades),
+      cashflows: sortById(d.cashflows),
+      snapshots: d.snapshots.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
+      deleted: d.deleted
+    };
+  }
+
+  function fingerprint(data) {
+    return JSON.stringify(stableData(data));
+  }
+
+  /* ---------------- 숫자 · 글자 표시 ---------------- */
+
+  function fmtInt(n) {
+    var v = Math.round(Number(n) || 0);
+    return v.toLocaleString('ko-KR');
+  }
+
+  function fmtWon(n) {
+    return fmtInt(n) + '원';
+  }
+
+  /* 1억 2,851만 · 5,188만 · 3,200 처럼 짧게 */
+  function fmtCompact(n) {
+    var v = Math.round(Number(n) || 0);
+    var sign = v < 0 ? '-' : '';
+    v = Math.abs(v);
+    if (v >= 1e8) {
+      var eok = Math.floor(v / 1e8);
+      var man = Math.round((v - eok * 1e8) / 1e4);
+      if (man >= 10000) { eok += 1; man = 0; }
+      if (!man) return sign + eok + '억';
+      return sign + eok + '억 ' + fmtInt(man) + '만';
+    }
+    if (v >= 1e4) {
+      var m = Math.round(v / 1e4);
+      if (m >= 10000) return sign + '1억';
+      return sign + fmtInt(m) + '만';
+    }
+    return sign + fmtInt(v);
+  }
+
+  function fmtCompactWon(n) { return fmtCompact(n) + '원'; }
+
+  function fmtSigned(n, formatter) {
+    var v = Number(n) || 0;
+    var body = formatter ? formatter(Math.abs(v)) : fmtCompact(Math.abs(v));
+    if (v > 0) return '+' + body;
+    if (v < 0) return '-' + body;
+    return body;
+  }
+
+  function fmtPct(n, digits) {
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    var d = typeof digits === 'number' ? digits : 1;
+    var v = Number(n);
+    var body = Math.abs(v).toFixed(d).replace(/\.0$/, '');
+    if (v > 0) return '+' + body + '%';
+    if (v < 0) return '-' + body + '%';
+    return body + '%';
+  }
+
+  function fmtPrice(n, currency) {
+    var v = Number(n) || 0;
+    if (currency === 'USD') {
+      var digits = Math.abs(v - Math.round(v)) > 0.0001 ? 2 : 0;
+      return '$' + v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: 2 });
+    }
+    return fmtInt(v) + '원';
+  }
+
+  function fmtQty(n) {
+    var v = Number(n) || 0;
+    var digits = Math.abs(v - Math.round(v)) > 0.0001 ? 2 : 0;
+    return v.toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: 2 });
+  }
+
+  function fmtRate(n) {
+    var v = Number(n) || 0;
+    return v.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+  }
+
+  /* 계좌마다 늘 같은 파스텔 색을 붙입니다. */
+  var TINTS = ['mint', 'sky', 'peach', 'lavender', 'butter', 'rose'];
+  function accountTint(name) {
+    var h = 0;
+    var s = str(name);
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997;
+    return TINTS[h % TINTS.length];
+  }
+
+  var api = {
+    APP: APP,
+    ACCOUNTS: ACCOUNTS,
+    ALL: ALL,
+    DEFAULT_FX: DEFAULT_FX,
+    SIDES: SIDES,
+    CASH: CASH,
+    newId: newId,
+    toDate: toDate,
+    todayISO: todayISO,
+    thisMonth: thisMonth,
+    monthOf: monthOf,
+    monthEnd: monthEnd,
+    monthRange: monthRange,
+    monthLabel: monthLabel,
+    monthLabelKo: monthLabelKo,
+    dayLabel: dayLabel,
+    addMonths: addMonths,
+    toNumber: toNumber,
+    round: round,
+    emptyData: emptyData,
+    normalizeData: normalizeData,
+    normalizeTrade: normalizeTrade,
+    normalizeCashflow: normalizeCashflow,
+    normalizeSnapshot: normalizeSnapshot,
+    stamp: stamp,
+    timeOf: timeOf,
+    tradesOf: tradesOf,
+    holdings: holdings,
+    holdingsCost: holdingsCost,
+    heldQty: heldQty,
+    cashflowsOf: cashflowsOf,
+    netDeposits: netDeposits,
+    monthlyCashflow: monthlyCashflow,
+    snapshotOf: snapshotOf,
+    snapshotTotals: snapshotTotals,
+    series: series,
+    summary: summary,
+    mergeData: mergeData,
+    fingerprint: fingerprint,
+    fmtInt: fmtInt,
+    fmtWon: fmtWon,
+    fmtCompact: fmtCompact,
+    fmtCompactWon: fmtCompactWon,
+    fmtSigned: fmtSigned,
+    fmtPct: fmtPct,
+    fmtPrice: fmtPrice,
+    fmtQty: fmtQty,
+    fmtRate: fmtRate,
+    accountTint: accountTint
+  };
+
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.StocksCore = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

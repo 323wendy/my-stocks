@@ -1,0 +1,68 @@
+{
+  "app": "나만의 주식 기록",
+  "version": 1,
+  "accounts": ["메리츠", "키움", "삼성", "ISA", "IRP", "연금저축"],
+  "settings": { "usdRate": 1380 },
+  "trades": [
+    { "id": "demo-t1", "date": "2026-08-12", "account": "메리츠", "side": "buy", "symbol": "TQQQ", "name": "프로셰어즈 울트라프로 QQQ", "currency": "USD", "price": 92.4, "qty": 120, "fx": 1372, "memo": "분할 매수 1차" },
+    { "id": "demo-t2", "date": "2026-09-03", "account": "메리츠", "side": "buy", "symbol": "GOOGL", "name": "알파벳 A", "currency": "USD", "price": 168.2, "qty": 40, "fx": 1365, "memo": "" },
+    { "id": "demo-t3", "date": "2026-09-18", "account": "키움", "side": "buy", "symbol": "QLD", "name": "프로셰어즈 울트라 QQQ", "currency": "USD", "price": 78.1, "qty": 60, "fx": 1370, "memo": "" },
+    { "id": "demo-t4", "date": "2026-09-22", "account": "삼성", "side": "buy", "symbol": "005930", "name": "삼성전자", "currency": "KRW", "price": 68500, "qty": 30, "fx": 1, "memo": "" },
+    { "id": "demo-t5", "date": "2026-10-06", "account": "메리츠", "side": "buy", "symbol": "TQQQ", "name": "프로셰어즈 울트라프로 QQQ", "currency": "USD", "price": 96.8, "qty": 60, "fx": 1378, "memo": "분할 매수 2차" },
+    { "id": "demo-t6", "date": "2026-10-14", "account": "ISA", "side": "buy", "symbol": "069500", "name": "KODEX 200", "currency": "KRW", "price": 38200, "qty": 40, "fx": 1, "memo": "" },
+    { "id": "demo-t7", "date": "2026-10-28", "account": "삼성", "side": "sell", "symbol": "005930", "name": "삼성전자", "currency": "KRW", "price": 71200, "qty": 10, "fx": 1, "memo": "일부 차익" },
+    { "id": "demo-t8", "date": "2026-11-05", "account": "IRP", "side": "buy", "symbol": "411060", "name": "TIGER 미국S&P500", "currency": "KRW", "price": 21450, "qty": 25, "fx": 1, "memo": "" },
+    { "id": "demo-t9", "date": "2026-11-11", "account": "연금저축", "side": "buy", "symbol": "360750", "name": "TIGER 미국S&P500TR", "currency": "KRW", "price": 19880, "qty": 18, "fx": 1, "memo": "" },
+    { "id": "demo-t10", "date": "2026-11-20", "account": "키움", "side": "buy", "symbol": "SCHD", "name": "슈왑 미국 배당주 ETF", "currency": "USD", "price": 27.4, "qty": 90, "fx": 1382, "memo": "" }
+  ],
+  "cashflows": [
+    { "id": "demo-c1", "date": "2026-09-01", "account": "메리츠", "type": "deposit", "amount": 3000000, "memo": "9월 적립" },
+    { "id": "demo-c2", "date": "2026-09-01", "account": "연금저축", "type": "deposit", "amount": 500000, "memo": "9월 연금" },
+    { "id": "demo-c3", "date": "2026-10-01", "account": "메리츠", "type": "deposit", "amount": 3000000, "memo": "10월 적립" },
+    { "id": "demo-c4", "date": "2026-10-01", "account": "ISA", "type": "deposit", "amount": 1500000, "memo": "10월 ISA" },
+    { "id": "demo-c5", "date": "2026-11-01", "account": "메리츠", "type": "deposit", "amount": 2000000, "memo": "11월 적립" },
+    { "id": "demo-c6", "date": "2026-11-14", "account": "키움", "type": "withdraw", "amount": 500000, "memo": "생활비" }
+  ],
+  "snapshots": [
+    {
+      "month": "2026-09",
+      "mode": "accounts",
+      "accounts": {
+        "메리츠": { "value": 182000000, "cash": 12000000 },
+        "키움": { "value": 54000000, "cash": 3000000 },
+        "삼성": { "value": 28000000, "cash": 1000000 },
+        "ISA": { "value": 18000000, "cash": 2000000 },
+        "IRP": { "value": 9000000, "cash": 500000 },
+        "연금저축": { "value": 14000000, "cash": 500000 }
+      },
+      "memo": "9월 말 기준"
+    },
+    {
+      "month": "2026-10",
+      "mode": "accounts",
+      "accounts": {
+        "메리츠": { "value": 193000000, "cash": 15000000 },
+        "키움": { "value": 56000000, "cash": 2000000 },
+        "삼성": { "value": 29000000, "cash": 1500000 },
+        "ISA": { "value": 20000000, "cash": 1000000 },
+        "IRP": { "value": 9500000, "cash": 500000 },
+        "연금저축": { "value": 14500000, "cash": 500000 }
+      },
+      "memo": "10월 말 기준"
+    },
+    {
+      "month": "2026-11",
+      "mode": "accounts",
+      "accounts": {
+        "메리츠": { "value": 204000000, "cash": 16000000 },
+        "키움": { "value": 58000000, "cash": 2500000 },
+        "삼성": { "value": 30500000, "cash": 1500000 },
+        "ISA": { "value": 21000000, "cash": 1000000 },
+        "IRP": { "value": 10000000, "cash": 500000 },
+        "연금저축": { "value": 15200000, "cash": 500000 }
+      },
+      "memo": "11월 중간 점검"
+    }
+  ],
+  "deleted": { "trades": {}, "cashflows": {}, "snapshots": {} }
+}

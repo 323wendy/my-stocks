@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>나만의 주식 기록</title>
+<meta name="description" content="내 주식 계좌의 자본·매매·입출금을 한곳에 기록하는 나만의 주식 기록. 비밀번호로 잠그고 암호화해 보관합니다.">
+<meta name="theme-color" content="#f6f8fb">
+<meta name="color-scheme" content="light">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="주식 기록">
+<meta name="robots" content="noindex, nofollow">
+
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ===================== 잠금 화면 ===================== -->
+<div class="lock-screen" id="lock">
+  <div class="lock-card">
+    <div class="lock-mark" aria-hidden="true">📈</div>
+    <h1>나만의 주식 기록</h1>
+    <p class="lock-sub" id="lock-sub">비밀번호를 넣으면 내 기록이 열려요.</p>
+
+    <form id="unlock-form" autocomplete="off" novalidate>
+      <div class="pin-row">
+        <input class="pin-input" id="pin-input" type="password" inputmode="numeric"
+               placeholder="비밀번호" maxlength="24" aria-label="비밀번호" autocomplete="current-password">
+        <button type="submit" class="btn-primary" id="unlock-btn">열기</button>
+      </div>
+      <p class="lock-error" id="lock-error" role="alert" hidden></p>
+    </form>
+
+    <div class="lock-opts">
+      <label class="check">
+        <input type="checkbox" id="opt-session" checked>
+        <span>이 탭이 열려 있는 동안 기억</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="opt-remember">
+        <span>이 기기에서 30일 동안 기억<small>끄면 열 때마다 비밀번호를 물어요.</small></span>
+      </label>
+    </div>
+
+    <p class="lock-foot">계좌·종목·금액은 비밀번호로 암호화되어 저장돼요.<br>비밀번호는 어디에도 남기지 않아요.</p>
+  </div>
+</div>
+
+<!-- ===================== 처음 설정 ===================== -->
+<div class="lock-screen" id="setup" hidden>
+  <div class="lock-card">
+    <div class="lock-mark" aria-hidden="true">🔐</div>
+    <h1>처음 설정</h1>
+    <p class="lock-sub">이 사이트에 쓸 비밀번호를 정해 주세요.<br>계좌·종목·금액은 이 비밀번호로 암호화돼요.</p>
+    <form id="setup-form" autocomplete="off" novalidate>
+      <input class="pin-input wide" id="setup-pin" type="password" inputmode="numeric"
+             placeholder="비밀번호 (4자리 이상)" maxlength="24" aria-label="새 비밀번호">
+      <input class="pin-input wide" id="setup-pin2" type="password" inputmode="numeric"
+             placeholder="한 번 더" maxlength="24" aria-label="새 비밀번호 확인">
+      <p class="setup-hint">숫자 4자리 이상을 권해요. 잊으면 기록을 열 수 없어요.</p>
+      <button type="submit" class="btn-primary wide" id="setup-btn">시작하기</button>
+      <p class="lock-error" id="setup-error" role="alert" hidden></p>
+    </form>
+    <button type="button" class="btn-link" id="setup-back" hidden>← 비밀번호 입력으로</button>
+  </div>
+</div>
+
+<!-- ===================== 앱 ===================== -->
+<div class="app" id="app" hidden>
+  <header class="app-header">
+    <div class="header-top">
+      <div class="header-titles">
+        <h1>나만의 주식 기록 <span class="h1-emoji" aria-hidden="true">📈</span></h1>
+        <p class="summary" id="summary">—</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="icon-btn" id="btn-sync" aria-label="GitHub 동기화 설정" title="동기화">
+          <span aria-hidden="true">☁️</span><i class="sync-dot" id="sync-dot" data-state="off" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="icon-btn" id="btn-settings" aria-label="설정" title="설정"><span aria-hidden="true">⚙️</span></button>
+        <button type="button" class="icon-btn" id="btn-lock" aria-label="잠그기" title="잠그기"><span aria-hidden="true">🔒</span></button>
+      </div>
+    </div>
+
+    <div class="account-bar">
+      <div class="chips" id="account-chips" role="group" aria-label="계좌 선택"></div>
+    </div>
+
+    <nav class="tabs tabs-3" id="tabs" role="tablist" aria-label="화면 선택">
+      <button type="button" class="tab is-active" role="tab" id="tab-assets" aria-selected="true" data-view="assets">
+        <span class="tab-emoji" aria-hidden="true">📊</span><span class="tab-text">자산</span>
+      </button>
+      <button type="button" class="tab" role="tab" id="tab-trades" aria-selected="false" data-view="trades">
+        <span class="tab-emoji" aria-hidden="true">💹</span><span class="tab-text">매매·보유</span>
+      </button>
+      <button type="button" class="tab" role="tab" id="tab-cash" aria-selected="false" data-view="cash">
+        <span class="tab-emoji" aria-hidden="true">💵</span><span class="tab-text">입출금</span>
+      </button>
+    </nav>
+  </header>
+
+  <main class="app-main">
+    <!-- 자산 -->
+    <section class="view" id="view-assets" role="tabpanel" aria-labelledby="tab-assets">
+      <div class="hero" id="hero-card">
+        <div class="hero-top">
+          <span class="hero-label">총 평가자본</span>
+          <span class="hero-asof" id="hero-asof"></span>
+        </div>
+        <strong class="hero-value" id="hero-total">—</strong>
+        <div class="hero-meta">
+          <div class="hero-meta-item">
+            <span>누적 순입금</span>
+            <b id="hero-deposit">—</b>
+          </div>
+          <div class="hero-meta-item">
+            <span>평가손익</span>
+            <b id="hero-pl">—</b>
+            <small id="hero-pct">—</small>
+          </div>
+        </div>
+        <p class="hero-note" id="hero-note"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>월별 자본 변화</h2>
+            <p class="card-sub">총자본과 누적 순입금을 겹쳐 봐요</p>
+          </div>
+        </div>
+        <div class="legend" id="legend">
+          <button type="button" class="legend-item is-on" data-series="total" aria-pressed="true">
+            <i class="dot total" aria-hidden="true"></i>총자본
+          </button>
+          <button type="button" class="legend-item is-on" data-series="deposits" aria-pressed="true">
+            <i class="dot deposits" aria-hidden="true"></i>누적 순입금
+          </button>
+        </div>
+        <div class="chart-wrap" id="chart-wrap">
+          <svg class="chart" id="chart" viewBox="0 0 480 280" role="img" aria-label="월별 총자본과 누적 순입금 그래프"></svg>
+          <div class="chart-tip" id="chart-tip" hidden></div>
+          <p class="chart-empty" id="chart-empty" hidden></p>
+        </div>
+        <p class="chart-note" id="chart-note" hidden></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>월별 기록</h2>
+            <p class="card-sub" id="snap-sub">달마다 자본을 남겨 두면 그래프가 채워져요</p>
+          </div>
+          <button type="button" class="btn-add" id="btn-snapshot">+ 스냅샷</button>
+        </div>
+        <div class="snap-table" id="snap-table"></div>
+      </div>
+    </section>
+
+    <!-- 매매·보유 -->
+    <section class="view" id="view-trades" role="tabpanel" aria-labelledby="tab-trades" hidden>
+      <div class="stat-row">
+        <div class="stat">
+          <span>보유 종목</span>
+          <b id="hold-count">0</b>
+        </div>
+        <div class="stat">
+          <span>총 매수금액</span>
+          <b id="hold-cost">0원</b>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>보유 종목</h2><p class="card-sub">평균 매수단가와 매수금액(원)</p></div>
+        </div>
+        <div class="holding-list" id="holdings"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>매매 내역</h2><p class="card-sub" id="trade-sub"></p></div>
+          <button type="button" class="btn-add" id="btn-trade">+ 매매</button>
+        </div>
+        <div class="record-list" id="trade-list"></div>
+      </div>
+    </section>
+
+    <!-- 입출금 -->
+    <section class="view" id="view-cash" role="tabpanel" aria-labelledby="tab-cash" hidden>
+      <div class="stat-row">
+        <div class="stat">
+          <span>이번 달 순입금</span>
+          <b id="cash-month">0원</b>
+        </div>
+        <div class="stat">
+          <span>누적 순입금</span>
+          <b id="cash-total">0원</b>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>월별 순입금</h2><p class="card-sub">넣은 돈과 뺀 돈의 합</p></div>
+          <button type="button" class="btn-add" id="btn-cash">+ 입출금</button>
+        </div>
+        <div class="bars" id="cash-bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>입출금 내역</h2><p class="card-sub" id="cash-sub"></p></div>
+        </div>
+        <div class="record-list" id="cash-list"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ===================== 매매 추가/수정 ===================== -->
+<div class="modal" id="trade-modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="trade-title">
+    <div class="sheet-head">
+      <h2 id="trade-title">매매 추가</h2>
+      <button type="button" class="icon-btn" id="trade-close" aria-label="닫기">×</button>
+    </div>
+    <form class="form-body" id="trade-form" novalidate>
+      <div class="field">
+        <label>계좌</label>
+        <div class="chips select-chips" id="tf-accounts" role="group" aria-label="계좌 선택"></div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>구분</label>
+          <div class="seg" id="tf-side" role="group" aria-label="매수 또는 매도">
+            <button type="button" data-side="buy" class="is-on">매수</button>
+            <button type="button" data-side="sell">매도</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>통화</label>
+          <div class="seg" id="tf-currency" role="group" aria-label="통화">
+            <button type="button" data-cur="KRW" class="is-on">원화</button>
+            <button type="button" data-cur="USD">달러</button>
+          </div>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="tf-date">날짜</label>
+          <input class="input" id="tf-date" type="date">
+        </div>
+        <div class="field" id="tf-fx-field" hidden>
+          <label for="tf-fx">환율(원/달러)</label>
+          <input class="input" id="tf-fx" inputmode="decimal" placeholder="1380">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="tf-name">종목명</label>
+          <input class="input" id="tf-name" type="text" placeholder="예: TQQQ" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="tf-symbol">티커</label>
+          <input class="input" id="tf-symbol" type="text" placeholder="예: TQQQ" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="tf-price">단가</label>
+          <input class="input num" id="tf-price" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="tf-qty">수량</label>
+          <input class="input num" id="tf-qty" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="amount-preview" id="tf-preview">금액 —</div>
+      <div class="field">
+        <label for="tf-memo">메모</label>
+        <input class="input" id="tf-memo" type="text" placeholder="선택" autocomplete="off">
+      </div>
+      <p class="form-error" id="tf-error" hidden></p>
+    </form>
+    <div class="sheet-actions">
+      <button type="button" class="btn-danger-soft" id="tf-delete" hidden>삭제</button>
+      <button type="button" class="btn-primary wide" id="tf-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 입출금 추가/수정 ===================== -->
+<div class="modal" id="cash-modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cash-title">
+    <div class="sheet-head">
+      <h2 id="cash-title">입출금 추가</h2>
+      <button type="button" class="icon-btn" id="cash-close" aria-label="닫기">×</button>
+    </div>
+    <form class="form-body" id="cash-form" novalidate>
+      <div class="field">
+        <label>계좌</label>
+        <div class="chips select-chips" id="cf-accounts" role="group" aria-label="계좌 선택"></div>
+      </div>
+      <div class="field">
+        <label>구분</label>
+        <div class="seg seg-2" id="cf-type" role="group" aria-label="입금 또는 출금">
+          <button type="button" data-type="deposit" class="is-on">입금 +</button>
+          <button type="button" data-type="withdraw">출금 −</button>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="cf-date">날짜</label>
+          <input class="input" id="cf-date" type="date">
+        </div>
+        <div class="field">
+          <label for="cf-amount">금액(원)</label>
+          <input class="input num" id="cf-amount" inputmode="numeric" placeholder="0">
+        </div>
+      </div>
+      <div class="field">
+        <label for="cf-memo">메모</label>
+        <input class="input" id="cf-memo" type="text" placeholder="예: 11월 적립" autocomplete="off">
+      </div>
+      <p class="form-error" id="cf-error" hidden></p>
+    </form>
+    <div class="sheet-actions">
+      <button type="button" class="btn-danger-soft" id="cf-delete" hidden>삭제</button>
+      <button type="button" class="btn-primary wide" id="cf-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 월별 자본 스냅샷 ===================== -->
+<div class="modal" id="snapshot-modal" hidden>
+  <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="snap-title">
+    <div class="sheet-head">
+      <div>
+        <h2 id="snap-title">월별 자본 스냅샷</h2>
+        <p class="snap-live" id="sf-live">총자본 0원</p>
+      </div>
+      <button type="button" class="icon-btn" id="snap-close" aria-label="닫기">×</button>
+    </div>
+    <form class="form-body" id="snap-form" novalidate>
+      <div class="field-row">
+        <div class="field">
+          <label for="sf-month">기준 월</label>
+          <input class="input" id="sf-month" type="month">
+        </div>
+        <div class="field">
+          <label>입력 방식</label>
+          <div class="seg" id="sf-mode" role="group" aria-label="입력 방식">
+            <button type="button" data-mode="accounts" class="is-on">계좌별</button>
+            <button type="button" data-mode="total">총액만</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="sf-accounts" class="snap-accounts"></div>
+
+      <div id="sf-total" class="snap-total-inputs" hidden>
+        <div class="field">
+          <label for="sf-total-value">총 평가자본(원)</label>
+          <input class="input num" id="sf-total-value" inputmode="numeric" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="sf-total-cash">그중 현금(원)</label>
+          <input class="input num" id="sf-total-cash" inputmode="numeric" placeholder="0">
+        </div>
+      </div>
+
+      <div class="snap-sum">
+        <div><span>평가금 합계</span><b id="sf-sum-value">0원</b></div>
+        <div><span>현금 합계</span><b id="sf-sum-cash">0원</b></div>
+        <div class="snap-sum-total"><span>총자본</span><b id="sf-sum-total">0원</b></div>
+      </div>
+
+      <div class="field">
+        <label for="sf-memo">메모</label>
+        <input class="input" id="sf-memo" type="text" placeholder="예: 11월 말 기준" autocomplete="off">
+      </div>
+      <p class="form-error" id="sf-error" hidden></p>
+      <p class="form-hint" id="sf-hint"></p>
+    </form>
+    <div class="sheet-actions">
+      <button type="button" class="btn-danger-soft" id="sf-delete" hidden>삭제</button>
+      <button type="button" class="btn-primary wide" id="sf-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== GitHub 동기화 ===================== -->
+<div class="modal" id="sync-modal" hidden>
+  <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+    <div class="sheet-head">
+      <h2 id="sync-title">☁️ 기기 간 동기화</h2>
+      <button type="button" class="icon-btn" id="sync-close" aria-label="닫기">×</button>
+    </div>
+    <div class="form-body">
+      <p class="sync-lead">폰과 PC에서 같은 기록을 함께 써요. 기록을 고치면 GitHub 저장소의 <b>data/stocks.enc.json</b>에 <b>암호화한 채로</b> 바로 저장돼요.</p>
+
+      <div class="sync-status" id="sync-status-card">
+        <span class="sync-dot big" id="sync-dot-big" data-state="off" aria-hidden="true"></span>
+        <div class="sync-status-text">
+          <strong id="sync-state-text">☁️ 동기화 미연결</strong>
+          <p id="sync-state-detail">이 기기에만 저장하고 있어요.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="sync-repo">저장소</label>
+        <input class="input" id="sync-repo" type="text" autocomplete="off" spellcheck="false" placeholder="아이디/저장소">
+      </div>
+
+      <div class="field">
+        <label for="sync-token">GitHub 토큰 (Personal access token)</label>
+        <input class="input" id="sync-token" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_… 또는 github_pat_…">
+        <p class="field-hint"><a href="https://github.com/settings/tokens/new?description=my-stocks-sync&amp;scopes=repo" target="_blank" rel="noopener noreferrer">🔑 GitHub에서 토큰 만들기</a> — 권한은 <b>repo</b>만 체크하면 돼요.</p>
+        <p class="field-hint">토큰은 이 기기 브라우저에만 저장되고, 기록 데이터나 저장소에는 담기지 않아요.</p>
+      </div>
+
+      <p class="sync-msg" id="sync-msg" role="status" aria-live="polite"></p>
+
+      <details class="sync-help">
+        <summary>토큰은 이렇게 만들면 돼요</summary>
+        <ol>
+          <li>위의 <b>GitHub에서 토큰 만들기</b>를 누르면 새 토큰 화면이 열려요.</li>
+          <li><b>repo</b> 권한을 체크하고 아래쪽 <b>Generate token</b>을 눌러요.</li>
+          <li>나오는 <b>ghp_…</b> 값을 복사해 위 칸에 붙여넣고 <b>연결 확인 및 지금 동기화</b>를 눌러요.</li>
+          <li>다른 기기에서도 한 번만 같은 방법으로 연결하면, 그때부터는 양쪽이 자동으로 맞춰져요.</li>
+        </ol>
+        <p>저장소는 공개 저장소지만, <b>data/stocks.enc.json</b>은 비밀번호로 암호화되어 있어 계좌·종목·금액을 알아볼 수 없어요. 파일을 받아도 비밀번호 없이는 열 수 없습니다.</p>
+        <p>토큰을 끊고 싶으면 <b>연결 해제</b>를 누르면 돼요. 기록은 이 기기에 그대로 남아요.</p>
+      </details>
+    </div>
+    <div class="sheet-actions sync-actions">
+      <button type="button" class="btn-soft" id="sync-unlink" hidden>연결 해제</button>
+      <button type="button" class="btn-primary wide" id="sync-connect">연결 확인 및 지금 동기화</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 설정 ===================== -->
+<div class="modal" id="settings-modal" hidden>
+  <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="sheet-head">
+      <h2 id="settings-title">⚙️ 설정</h2>
+      <button type="button" class="icon-btn" id="settings-close" aria-label="닫기">×</button>
+    </div>
+    <div class="form-body">
+      <section class="setting-block">
+        <h3>달러 환율</h3>
+        <p class="field-hint">달러 종목을 살 때 기본으로 채울 환율이에요. 거래마다 바꿀 수 있어요.</p>
+        <div class="inline-input">
+          <input class="input num" id="set-fx" inputmode="numeric" placeholder="1380">
+          <span>원 / 1달러</span>
+          <button type="button" class="btn-soft" id="set-fx-save">저장</button>
+        </div>
+      </section>
+
+      <section class="setting-block">
+        <h3>계좌 추가</h3>
+        <p class="field-hint">기본 계좌: <span id="set-accounts"></span></p>
+        <div class="inline-input">
+          <input class="input" id="set-account-name" type="text" placeholder="예: 미래에셋" maxlength="20">
+          <button type="button" class="btn-soft" id="set-account-add">추가</button>
+        </div>
+      </section>
+
+      <section class="setting-block">
+        <h3>비밀번호 바꾸기</h3>
+        <p class="field-hint">바꾸면 저장소의 암호문도 새 비밀번호로 다시 저장돼요.</p>
+        <div class="inline-input">
+          <input class="input" id="set-new-pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="새 비밀번호 (4자리 이상)" maxlength="24">
+          <input class="input" id="set-new-pin2" type="password" inputmode="numeric" autocomplete="new-password" placeholder="한 번 더" maxlength="24">
+          <button type="button" class="btn-soft" id="set-pin-save">바꾸기</button>
+        </div>
+      </section>
+
+      <section class="setting-block">
+        <h3>이 기기 기억</h3>
+        <p class="field-hint" id="set-remember-note">이 기기에서는 비밀번호를 기억하지 않아요.</p>
+        <button type="button" class="btn-soft" id="set-remember-clear" hidden>이 기기 기억 해제</button>
+      </section>
+
+      <section class="setting-block">
+        <h3>데이터 백업</h3>
+        <p class="field-hint">비밀번호를 푼 상태의 JSON을 내려받아요. 공용 기기에서는 받지 마세요.</p>
+        <div class="inline-input">
+          <button type="button" class="btn-soft" id="set-export">📤 JSON 내려받기</button>
+        </div>
+      </section>
+
+      <p class="setting-version" id="set-version"></p>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn-primary wide" id="settings-done">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 계좌 추가 ===================== -->
+<div class="modal center" id="account-modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="account-title">
+    <h2 id="account-title">계좌 추가</h2>
+    <p class="dialog-note">새 계좌 이름을 적어 주세요. 계좌는 나중에 지울 수 없어요.</p>
+    <input class="input" id="account-name" type="text" placeholder="예: 미래에셋" maxlength="20" autocomplete="off">
+    <p class="form-error" id="account-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-soft" id="account-cancel">취소</button>
+      <button type="button" class="btn-primary" id="account-save">추가</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 확인 ===================== -->
+<div class="modal center" id="confirm-modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">삭제할까요?</h2>
+    <p id="confirm-message">삭제한 기록은 되돌릴 수 없어요.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-soft" id="confirm-cancel">취소</button>
+      <button type="button" class="btn-danger" id="confirm-ok">삭제</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="core.js"></script>
+<script src="crypto.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

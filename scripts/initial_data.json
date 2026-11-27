@@ -1,0 +1,10 @@
+{
+  "app": "나만의 주식 기록",
+  "version": 1,
+  "accounts": ["메리츠", "키움", "삼성", "ISA", "IRP", "연금저축"],
+  "settings": { "usdRate": 1380 },
+  "trades": [],
+  "cashflows": [],
+  "snapshots": [],
+  "deleted": { "trades": {}, "cashflows": {}, "snapshots": {} }
+}

@@ -1,0 +1,1839 @@
+/* ============================================================
+   나만의 주식 기록 — 화면 · 잠금 · 저장
+   ============================================================ */
+(function (root) {
+  'use strict';
+
+  var C = root.StocksCore;
+  var K = root.StocksCrypto;
+  var S = root.StocksSync;
+
+  var UI_KEY = 'my-stocks:ui';
+
+  var state = {
+    key: null,
+    salt: '',
+    iter: K.ITER,
+    data: null,
+    sha: null,
+    unlocked: false,
+    view: 'assets',
+    account: C.ALL,
+    series: { total: true, deposits: true },
+    dirty: false,
+    saving: false,
+    needsSave: false,
+    saveTimer: null,
+    pollTimer: null,
+    syncPhase: 'off',
+    syncMessage: '',
+    tradeEditId: null,
+    cashEditId: null,
+    snapMonth: null,
+    confirmResolve: null,
+    connecting: false
+  };
+
+  var form = {
+    trade: { account: '', side: 'buy', currency: 'KRW' },
+    cash: { account: '', type: 'deposit' },
+    snap: { mode: 'accounts' }
+  };
+
+  var el = {};
+  var openStack = [];
+  var toastTimer = null;
+
+  var TINT_HEX = {
+    mint: '#8ad2b6',
+    sky: '#9dc2ee',
+    peach: '#f2c096',
+    lavender: '#b3a6e6',
+    butter: '#e8cd7c',
+    rose: '#f0aaa3'
+  };
+
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  function toast(message) {
+    el.toast.textContent = message;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.classList.remove('show'); }, 2800);
+  }
+
+  function hm(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var h = d.getHours();
+    var m = ('0' + d.getMinutes()).slice(-2);
+    var ap = h < 12 ? '오전' : '오후';
+    var hh = h % 12; if (!hh) hh = 12;
+    return ap + ' ' + hh + ':' + m;
+  }
+
+  function tintDot(name) {
+    return '<i class="tint-dot" style="background:' + TINT_HEX[C.accountTint(name)] + '" aria-hidden="true"></i>';
+  }
+
+  /* ---------------- 모달 ---------------- */
+
+  function openModal(node, focusSelector) {
+    if (!node || openStack.indexOf(node) >= 0) return;
+    node.hidden = false;
+    openStack.push(node);
+    document.body.classList.add('modal-open');
+    Array.prototype.forEach.call(node.querySelectorAll('.form-body'), function (b) { b.scrollTop = 0; });
+    if (focusSelector) {
+      setTimeout(function () {
+        var f = node.querySelector(focusSelector);
+        if (f && !('ontouchstart' in window)) { try { f.focus(); } catch (e) { /* noop */ } }
+      }, 260);
+    }
+  }
+
+  function closeModal(node) {
+    if (!node) return;
+    node.hidden = true;
+    var i = openStack.indexOf(node);
+    if (i >= 0) openStack.splice(i, 1);
+    if (!openStack.length) document.body.classList.remove('modal-open');
+  }
+
+  function closeTop() {
+    var node = openStack[openStack.length - 1];
+    if (node) closeModal(node);
+  }
+
+  function askConfirm(opts) {
+    opts = opts || {};
+    el.confirmTitle.textContent = opts.title || '확인';
+    el.confirmMessage.textContent = opts.message || '';
+    el.confirmOk.textContent = opts.okText || '확인';
+    el.confirmOk.className = opts.danger === false ? 'btn-primary' : 'btn-danger';
+    openModal(el.confirmModal);
+    return new Promise(function (resolve) { state.confirmResolve = resolve; });
+  }
+
+  function settleConfirm(ok) {
+    closeModal(el.confirmModal);
+    var resolve = state.confirmResolve;
+    state.confirmResolve = null;
+    if (resolve) resolve(ok);
+  }
+
+  /* ---------------- 잠금 화면 ---------------- */
+
+  function showLock(message) {
+    el.app.hidden = true;
+    el.setup.hidden = true;
+    el.lock.hidden = false;
+    el.setupError.hidden = true;
+    if (message) showLockError(message);
+    else { el.lockError.hidden = true; el.lockError.textContent = ''; }
+    el.pinInput.value = '';
+    el.lockSub.textContent = '비밀번호를 넣으면 내 기록이 열려요.';
+    setLockBusy(false);
+  }
+
+  function showLockError(message) {
+    el.lockError.textContent = message;
+    el.lockError.hidden = false;
+    el.lockError.classList.remove('shake');
+    void el.lockError.offsetWidth;
+    el.lockError.classList.add('shake');
+  }
+
+  function setLockBusy(on) {
+    el.unlockBtn.disabled = on;
+    el.pinInput.disabled = on;
+    el.unlockBtn.textContent = on ? '확인 중…' : '열기';
+  }
+
+  function showSetup(pin) {
+    el.lock.hidden = true;
+    el.setup.hidden = false;
+    el.app.hidden = true;
+    el.setupPin.value = pin || '';
+    el.setupPin2.value = '';
+    el.setupError.hidden = true;
+    el.setupBack.hidden = !pin;
+    setTimeout(function () { if (!pin) el.setupPin.focus(); }, 120);
+  }
+
+  /* ---------------- 처음 열기 ---------------- */
+
+  async function loadEnvelope() {
+    var cfg = S.config();
+    if (cfg.hasToken) {
+      try {
+        var r = await S.fetchRemote();
+        if (r.envelope) return { envelope: r.envelope, text: r.text, sha: r.sha, source: 'github' };
+        var site = await S.fetchSite();
+        if (site) return { envelope: site.envelope, text: site.text, sha: null, source: 'site', missingRemote: true };
+        var blob = K.readBlob();
+        if (blob) return { envelope: blob.envelope, text: blob.text, sha: null, source: 'cache', missingRemote: true };
+        return null;
+      } catch (e) {
+        /* 인터넷이 안 되거나 토큰이 만료된 경우: 이 기기에 남은 암호문으로 먼저 열어 봅니다. */
+        if (e && e.status === 401) throw e;
+      }
+    }
+    var siteFile = await S.fetchSite();
+    if (siteFile) return { envelope: siteFile.envelope, text: siteFile.text, sha: null, source: 'site' };
+    var cached = K.readBlob();
+    if (cached) return { envelope: cached.envelope, text: cached.text, sha: null, source: 'cache' };
+    return null;
+  }
+
+  async function unlock(pin) {
+    if (!pin) { showLockError('비밀번호를 넣어 주세요.'); return; }
+    setLockBusy(true);
+    el.lockError.hidden = true;
+    try {
+      var src = await loadEnvelope();
+      if (!src) {
+        setLockBusy(false);
+        showSetup(pin);
+        return;
+      }
+      var env = src.envelope;
+      var key = await K.deriveKey(pin, env.salt, env.iter);
+      var payload = await K.decryptPayload(key, env);
+      await enter(key, env.salt, Number(env.iter) || K.ITER, payload, src, {
+        keepSession: el.optSession.checked,
+        remember: el.optRemember.checked
+      });
+    } catch (err) {
+      var msg = (err && err.status && err.message) ? err.message : '비밀번호가 맞지 않아요.';
+      showLockError(msg);
+      el.pinInput.value = '';
+      setTimeout(function () { el.pinInput.focus(); }, 80);
+    } finally {
+      setLockBusy(false);
+    }
+  }
+
+  async function autoUnlock(rec, remember) {
+    var key = await K.importKey(rec.key);
+    var src = await loadEnvelope();
+    if (!src) throw new Error('no-data');
+    if (src.envelope.salt !== rec.salt) throw new Error('salt-changed');
+    var payload = await K.decryptPayload(key, src.envelope);
+    await enter(key, rec.salt, Number(rec.iter) || K.ITER, payload, src, {
+      keepSession: true,
+      remember: remember ? true : undefined
+    });
+  }
+
+  async function enter(key, salt, iter, payload, src, opts) {
+    opts = opts || {};
+    state.key = key;
+    state.salt = salt;
+    state.iter = iter;
+
+    /* 저장소(또는 사이트)의 기록 + 이 기기에 남아 있던 암호문을 합칩니다.
+       토큰 없이 고친 내용이 새로고침에서 사라지지 않게 하기 위해서예요. */
+    var base = C.normalizeData(payload);
+    var mergedFromCache = false;
+    var cached = K.readBlob();
+    if (cached && cached.envelope && cached.envelope.salt === salt && (!src.text || cached.text !== src.text)) {
+      try {
+        var cachedPayload = await K.decryptPayload(key, cached.envelope);
+        var mergedData = C.mergeData(cachedPayload, base);
+        if (C.fingerprint(mergedData) !== C.fingerprint(base)) {
+          base = mergedData;
+          mergedFromCache = true;
+        }
+      } catch (e) { /* 예전 비밀번호의 암호문이면 건너뜁니다 */ }
+    }
+    state.data = base;
+    state.sha = src.sha || null;
+    state.unlocked = true;
+    state.dirty = mergedFromCache;
+
+    el.lock.hidden = true;
+    el.setup.hidden = true;
+    el.app.hidden = false;
+    document.body.classList.remove('modal-open');
+
+    if (src.envelope) K.writeBlob(src.envelope, src.text);
+
+    try {
+      if (opts.keepSession) await K.saveSession(key, salt, iter);
+      else K.clearSession();
+      if (opts.remember) await K.saveRemember(key, salt, iter);
+      else if (opts.remember === false) K.clearRemember();
+    } catch (e) { /* noop */ }
+
+    loadUI();
+    render();
+    startPolling();
+
+    if (S.config().hasToken) {
+      if (src.missingRemote || !state.sha) saveNow();
+      else { setSyncPhase('synced'); pull({ silent: true }); }
+    } else {
+      setSyncPhase('local');
+    }
+    if (mergedFromCache) scheduleSave(500);
+  }
+
+  async function doSetup() {
+    var p1 = el.setupPin.value.trim();
+    var p2 = el.setupPin2.value.trim();
+    el.setupError.hidden = true;
+    if (p1.length < 4) { setupError('비밀번호를 4자리 이상으로 정해 주세요.'); return; }
+    if (p1 !== p2) { setupError('두 번 넣은 비밀번호가 달라요.'); return; }
+    el.setupBtn.disabled = true;
+    el.setupBtn.textContent = '준비 중…';
+    try {
+      var salt = K.newSalt();
+      var key = await K.deriveKey(p1, salt, K.ITER);
+      var data = C.emptyData();
+      var env = await K.makeEnvelope(key, salt, K.ITER, data);
+      var text = JSON.stringify(env, null, 2) + '\n';
+      K.writeBlob(env, text);
+      await enter(key, salt, K.ITER, data, { envelope: env, text: text, sha: null, source: 'new' }, {
+        keepSession: true,
+        remember: el.optRemember.checked
+      });
+      toast('시작했어요. 첫 스냅샷을 남겨 보세요.');
+    } catch (e) {
+      setupError('시작하지 못했어요. 잠시 뒤 다시 해 보세요.');
+    } finally {
+      el.setupBtn.disabled = false;
+      el.setupBtn.textContent = '시작하기';
+    }
+  }
+
+  function setupError(message) {
+    el.setupError.textContent = message;
+    el.setupError.hidden = false;
+  }
+
+  async function lockApp() {
+    if (!state.unlocked) return;
+    try { if (state.dirty) await saveNow(); } catch (e) { /* noop */ }
+    stopPolling();
+    K.clearSession();
+    K.clearRemember();
+    state.key = null;
+    state.salt = '';
+    state.data = null;
+    state.sha = null;
+    state.unlocked = false;
+    state.dirty = false;
+    state.syncPhase = S.config().hasToken ? 'synced' : 'off';
+    showLock();
+    toast('잠갔어요.');
+  }
+
+  /* ---------------- 저장 ---------------- */
+
+  function scheduleSave(delay) {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(function () { state.saveTimer = null; saveNow(); }, typeof delay === 'number' ? delay : 700);
+  }
+
+  async function saveNow(opts) {
+    opts = opts || {};
+    if (!state.unlocked || !state.key) return { ok: false };
+    if (state.saving) { state.needsSave = true; return { ok: false, busy: true }; }
+    clearTimeout(state.saveTimer);
+    state.saving = true;
+    state.needsSave = false;
+    state.dirty = false;
+
+    var payload = C.normalizeData(JSON.parse(JSON.stringify(state.data)));
+    payload.updatedAt = new Date().toISOString();
+
+    try {
+      var env = await K.makeEnvelope(state.key, state.salt, state.iter, payload);
+      var text = JSON.stringify(env, null, 2) + '\n';
+      K.writeBlob(env, text);
+
+      if (!S.config().hasToken) {
+        setSyncPhase('local');
+        return { ok: true, local: true };
+      }
+
+      setSyncPhase('syncing');
+      var res = await S.putRemote(text, state.sha, '나만의 주식 기록 업데이트 · ' + new Date().toLocaleString('ko-KR'));
+      state.sha = res.sha || state.sha;
+      setSyncPhase('synced');
+      return { ok: true, sha: state.sha };
+    } catch (err) {
+      if ((err.status === 409 || err.status === 422) && !opts.retried) {
+        state.saving = false;
+        try {
+          await pull({ force: true, silent: true });
+          return saveNow({ retried: true });
+        } catch (e) { /* 아래에서 처리 */ }
+      }
+      state.dirty = true;
+      setSyncPhase('error', (err && err.message) || '저장하지 못했어요.');
+      scheduleSave(20000);
+      return { ok: false, error: err };
+    } finally {
+      state.saving = false;
+      if (state.needsSave) { state.needsSave = false; scheduleSave(600); }
+    }
+  }
+
+  async function pull(opts) {
+    opts = opts || {};
+    if (!state.unlocked || !S.config().hasToken) return { skipped: true };
+    if (state.saving || state.connecting) return { skipped: true };
+    if (state.dirty && !opts.force) return { skipped: true };
+    var remote;
+    try {
+      remote = await S.fetchRemote();
+    } catch (e) {
+      if (!opts.silent) setSyncPhase('error', e.message || '동기화하지 못했어요.');
+      return { ok: false };
+    }
+    if (!remote.envelope) return { ok: true, empty: true };
+    if (remote.sha && remote.sha === state.sha) { setSyncPhase('synced'); return { ok: true, same: true }; }
+    if (remote.envelope.salt !== state.salt) {
+      setSyncPhase('error', '다른 비밀번호로 암호화된 파일이에요.');
+      return { ok: false };
+    }
+    var payload;
+    try {
+      payload = await K.decryptPayload(state.key, remote.envelope);
+    } catch (e) {
+      setSyncPhase('error', '저장소의 기록을 열지 못했어요.');
+      return { ok: false };
+    }
+    var merged = C.mergeData(state.data, payload);
+    var changed = C.fingerprint(merged) !== C.fingerprint(state.data);
+    state.sha = remote.sha || state.sha;
+    K.writeBlob(remote.envelope, remote.text);
+    if (changed) {
+      state.data = merged;
+      render();
+    }
+    setSyncPhase('synced');
+    if (C.fingerprint(merged) !== C.fingerprint(payload)) scheduleSave(400);
+    return { ok: true, changed: changed };
+  }
+
+  function startPolling() {
+    if (state.pollTimer) return;
+    state.pollTimer = setInterval(function () {
+      if (document.hidden || !state.unlocked) return;
+      if (!S.config().hasToken) return;
+      pull({ silent: true });
+    }, 45000);
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+
+  function commit() {
+    if (!state.data) return;
+    state.data.updatedAt = new Date().toISOString();
+    state.dirty = true;
+    render();
+    scheduleSave();
+  }
+
+  /* ---------------- 동기화 상태 ---------------- */
+
+  function setSyncPhase(phase, message) {
+    state.syncPhase = phase;
+    state.syncMessage = message || '';
+    S.setPhase(phase, message);
+    syncUI();
+  }
+
+  function syncUI() {
+    var hasToken = S.config().hasToken;
+    var phase = state.syncPhase;
+    var dotState = !hasToken ? 'local' : (phase === 'off' ? 'local' : phase);
+    if (el.syncDot) el.syncDot.setAttribute('data-state', dotState);
+    if (el.syncDotBig) el.syncDotBig.setAttribute('data-state', dotState);
+
+    if (!el.syncStateText) return;
+    var title = '☁️ 동기화 미연결';
+    var detail = '이 기기에만 저장하고 있어요.';
+    if (hasToken) {
+      if (phase === 'syncing') {
+        title = '☁️ 저장 중…';
+        detail = state.syncMessage || 'GitHub에 암호화해 저장하고 있어요.';
+      } else if (phase === 'error') {
+        title = '동기화에 문제가 있어요';
+        detail = state.syncMessage || '잠시 뒤 다시 시도할게요.';
+      } else if (phase === 'synced') {
+        title = '☁️ 동기화됨';
+        var t = S.config().lastSyncAt ? hm(S.config().lastSyncAt) : '';
+        detail = (t ? '마지막 저장 ' + t + ' · ' : '') + S.config().repo;
+      } else {
+        title = '이 기기에만 저장 중';
+        detail = 'GitHub에 올리려면 토큰을 연결해 주세요.';
+      }
+    }
+    el.syncStateText.textContent = title;
+    el.syncStateDetail.textContent = detail;
+
+    if (el.syncUnlink) el.syncUnlink.hidden = !hasToken;
+    if (el.syncToken) {
+      el.syncToken.placeholder = hasToken ? '저장된 토큰 사용 중 (바꾸려면 새로 입력)' : 'ghp_… 또는 github_pat_…';
+    }
+  }
+
+  /* ---------------- 화면 ---------------- */
+
+  function loadUI() {
+    try {
+      var d = JSON.parse(root.localStorage.getItem(UI_KEY) || 'null') || {};
+      if (d.view && ['assets', 'trades', 'cash'].indexOf(d.view) >= 0) state.view = d.view;
+      if (typeof d.account === 'string') state.account = d.account;
+      if (d.series && typeof d.series === 'object') {
+        state.series.total = d.series.total !== false;
+        state.series.deposits = d.series.deposits !== false;
+      }
+    } catch (e) { /* noop */ }
+    if (state.account !== C.ALL && state.data && state.data.accounts.indexOf(state.account) < 0) state.account = C.ALL;
+  }
+
+  function saveUI() {
+    try {
+      root.localStorage.setItem(UI_KEY, JSON.stringify({
+        view: state.view,
+        account: state.account,
+        series: state.series
+      }));
+    } catch (e) { /* noop */ }
+  }
+
+  function render() {
+    if (!state.data) return;
+    renderAccounts();
+    renderTabs();
+    renderHeaderSummary();
+    renderAssets();
+    renderHoldings();
+    renderTrades();
+    renderCash();
+    syncUI();
+  }
+
+  function renderTabs() {
+    Array.prototype.forEach.call(el.tabs.querySelectorAll('.tab'), function (b) {
+      var on = b.getAttribute('data-view') === state.view;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    el.viewAssets.hidden = state.view !== 'assets';
+    el.viewTrades.hidden = state.view !== 'trades';
+    el.viewCash.hidden = state.view !== 'cash';
+  }
+
+  function renderAccounts() {
+    var accounts = state.data.accounts;
+    var html = '<button type="button" class="chip' + (state.account === C.ALL ? ' is-on' : '') + '" data-i="-1">전체</button>';
+    accounts.forEach(function (name, i) {
+      html += '<button type="button" class="chip' + (state.account === name ? ' is-on' : '') + '" data-i="' + i + '">'
+        + tintDot(name) + esc(name) + '</button>';
+    });
+    html += '<button type="button" class="chip chip-add" data-add="1">+ 계좌</button>';
+    el.accountChips.innerHTML = html;
+  }
+
+  function renderHeaderSummary() {
+    var s = C.summary(state.data, state.account);
+    var who = state.account === C.ALL ? '전체' : state.account;
+    if (s.total === null) {
+      el.summary.textContent = who + ' · 아직 자본 기록이 없어요';
+    } else {
+      el.summary.textContent = who + ' · ' + C.fmtCompactWon(s.total);
+    }
+  }
+
+  /* ---------------- 자산 탭 ---------------- */
+
+  function renderAssets() {
+    var s = C.summary(state.data, state.account);
+    var who = state.account === C.ALL ? '전체' : state.account;
+
+    if (s.total === null) {
+      el.heroTotal.textContent = '아직 없음';
+      el.heroTotal.className = 'hero-value empty';
+      el.heroAsOf.textContent = '아직 기록 전';
+      el.heroDeposit.textContent = C.fmtCompactWon(s.cumulative);
+      el.heroPl.textContent = '—';
+      el.heroPl.className = '';
+      el.heroPct.textContent = '';
+      el.heroPct.className = '';
+      el.heroNote.textContent = '아직 평가자본 기록이 없어요. 아래 ‘+ 스냅샷’으로 이번 달 자본을 남겨 주세요.';
+    } else {
+      el.heroTotal.textContent = C.fmtWon(s.total);
+      el.heroTotal.className = 'hero-value';
+      el.heroAsOf.textContent = C.monthLabel(s.month) + ' 기준';
+      el.heroDeposit.textContent = C.fmtCompactWon(s.cumulative);
+      var pl = s.pl;
+      el.heroPl.textContent = C.fmtSigned(pl, C.fmtCompactWon);
+      el.heroPl.className = pl > 0 ? 'up' : (pl < 0 ? 'down' : '');
+      var enoughDeposits = s.cumulative > 0 && s.cumulative >= s.total * 0.1;
+      el.heroPct.textContent = enoughDeposits ? C.fmtPct(s.returnPct) : '—';
+      el.heroPct.className = enoughDeposits && s.returnPct > 0 ? 'up' : (enoughDeposits && s.returnPct < 0 ? 'down' : '');
+      var notes = [];
+      if (s.pendingFlows) notes.push(C.monthLabelKo(s.month) + ' 이후 입출금 ' + C.fmtSigned(s.pendingFlows, C.fmtCompactWon) + '은 다음 스냅샷에 반영돼요.');
+      if (!enoughDeposits) notes.push('넣은 돈 기록이 아직 적어 수익률은 숨겼어요. 입출금 탭에 그동안 넣은 돈을 기록하면 정확해져요.');
+      if (state.account !== C.ALL && hasTotalOnlySnapshots()) notes.push('총액만 적은 달은 계좌별 그래프에서 빠져요.');
+      el.heroNote.textContent = notes.join(' ');
+    }
+
+    renderChart();
+    renderSnapTable();
+  }
+
+  function hasTotalOnlySnapshots() {
+    return (state.data.snapshots || []).some(function (s) { return s.mode !== 'accounts'; });
+  }
+
+  function renderSnapTable() {
+    var rows = C.series(state.data, state.account).slice().reverse();
+    el.snapSub.textContent = rows.length
+      ? rows.length + '개월 기록 · 달을 누르면 고칠 수 있어요'
+      : '달마다 자본을 남기면 그래프가 채워져요';
+
+    if (!rows.length) {
+      el.snapTable.innerHTML = '<p class="snap-empty">아직 스냅샷이 없어요.<br>‘+ 스냅샷’으로 이번 달 총자본을 남겨 보세요.</p>';
+      return;
+    }
+
+    var html = '<div class="snap-head"><span>월</span><span>총자본</span><span>순입금</span><span>증감</span></div>';
+    rows.forEach(function (r) {
+      var change = r.change;
+      var changeClass = change === null ? '' : (change > 0 ? 'up' : (change < 0 ? 'down' : ''));
+      var changeText = change === null ? '<span class="none">—</span>' : C.fmtSigned(change, C.fmtCompact);
+      var sub = '';
+      if (r.investing !== null) {
+        sub = '<span class="sub">투자 ' + C.fmtSigned(r.investing, C.fmtCompact) + '</span>';
+      }
+      var netClass = r.netMonth > 0 ? 'up' : (r.netMonth < 0 ? 'down' : '');
+      html += '<button type="button" class="snap-row" data-month="' + r.month + '">'
+        + '<span class="snap-month">' + C.monthLabel(r.month) + '</span>'
+        + '<span class="snap-cell total">' + (r.total === null ? '<span class="none">—</span>' : C.fmtCompact(r.total)) + '</span>'
+        + '<span class="snap-cell ' + netClass + '">' + (r.netMonth ? C.fmtSigned(r.netMonth, C.fmtCompact) : '—') + '</span>'
+        + '<span class="snap-cell ' + changeClass + '">' + changeText + sub + '</span>'
+        + '</button>';
+    });
+    el.snapTable.innerHTML = html;
+  }
+
+  function axisFmt(n) {
+    var v = Math.abs(n);
+    var sign = n < 0 ? '-' : '';
+    if (v >= 1e8) return sign + (v / 1e8).toFixed(v >= 1e9 ? 0 : 1).replace(/\.0$/, '') + '억';
+    if (v >= 1e4) return sign + Math.round(v / 1e4).toLocaleString('ko-KR') + '만';
+    return sign + Math.round(v).toLocaleString('ko-KR');
+  }
+
+  function renderChart() {
+    var all = C.series(state.data, state.account);
+    var rows = all.filter(function (r) { return r.total !== null; });
+    var svg = el.chart;
+    var showTotal = state.series.total;
+    var showDep = state.series.deposits;
+
+    Array.prototype.forEach.call(el.legend.querySelectorAll('.legend-item'), function (b) {
+      var key = b.getAttribute('data-series');
+      var on = key === 'total' ? showTotal : showDep;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+
+    el.chartTip.hidden = true;
+    if (el.chartNote) { el.chartNote.hidden = true; el.chartNote.textContent = ''; }
+    if (!rows.length) {
+      svg.innerHTML = '';
+      svg.style.display = 'none';
+      el.chartEmpty.hidden = false;
+      el.chartEmpty.textContent = state.data.snapshots.length
+        ? '이 계좌는 계좌별로 적은 스냅샷이 없어 그래프를 그릴 수 없어요. 스냅샷을 ‘계좌별’로 남겨 주세요.'
+        : '스냅샷을 남기면 월별 그래프가 그려져요.';
+      return;
+    }
+
+    svg.style.display = '';
+    el.chartEmpty.hidden = true;
+    if (el.chartNote && rows.length === 1) {
+      el.chartNote.hidden = false;
+      el.chartNote.textContent = '스냅샷이 한 달뿐이라 점으로 보여요. 다음 달을 기록하면 선이 그려져요.';
+    }
+
+    var W = 480, H = 280;
+    var L = 10, R = 58, T = 18, B = 30;
+    var iw = W - L - R, ih = H - T - B;
+
+    var vals = [];
+    if (showTotal) rows.forEach(function (r) { vals.push(r.total); });
+    if (showDep) rows.forEach(function (r) { vals.push(r.cumulative); });
+    if (!vals.length) vals = rows.map(function (r) { return r.total; });
+
+    var min = Math.min.apply(null, vals);
+    var max = Math.max.apply(null, vals);
+    if (min === max) { min -= Math.abs(min || 1) * 0.08; max += Math.abs(max || 1) * 0.08; }
+    var pad = (max - min) * 0.08;
+    min -= pad; max += pad;
+    if (min > 0 && min < (max - min) * 0.4) min = 0;
+
+    function X(i) { return rows.length === 1 ? L + iw / 2 : L + (iw * i) / (rows.length - 1); }
+    function Y(v) { return T + ih - ((v - min) / (max - min)) * ih; }
+
+    var out = '';
+    out += '<defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">'
+      + '<stop offset="0%" stop-color="#2f8f70" stop-opacity="0.20"/>'
+      + '<stop offset="100%" stop-color="#2f8f70" stop-opacity="0"/>'
+      + '</linearGradient></defs>';
+
+    /* 가로 눈금 */
+    for (var g = 0; g <= 4; g++) {
+      var val = max - ((max - min) * g) / 4;
+      var gy = T + (ih * g) / 4;
+      out += '<line class="grid-line" x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + (W - R) + '" y2="' + gy.toFixed(1) + '"/>';
+      out += '<text class="axis-text" x="' + (W - 4) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end">' + axisFmt(val) + '</text>';
+    }
+
+    /* x축 이름 */
+    var labelIdx = [];
+    if (rows.length <= 5) {
+      for (var i = 0; i < rows.length; i++) labelIdx.push(i);
+    } else {
+      for (var k = 0; k < 5; k++) labelIdx.push(Math.round((k * (rows.length - 1)) / 4));
+    }
+    labelIdx = labelIdx.filter(function (v, i, a) { return a.indexOf(v) === i; });
+    labelIdx.forEach(function (i) {
+      var m = rows[i].month;
+      var anchor = i === 0 ? 'start' : (i === rows.length - 1 ? 'end' : 'middle');
+      var lx = i === 0 ? L : (i === rows.length - 1 ? W - R : X(i));
+      out += '<text class="axis-text' + (i === rows.length - 1 ? '' : ' dim') + '" x="' + lx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">'
+        + m.slice(2, 4) + '.' + m.slice(5, 7) + '</text>';
+    });
+
+    var totalPts = rows.map(function (r, i) { return [X(i), Y(r.total)]; });
+    var depPts = rows.map(function (r, i) { return [X(i), Y(r.cumulative)]; });
+
+    if (showDep && rows.length > 1) {
+      out += '<path class="line-deposits" d="M' + depPts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L') + '"/>';
+    }
+    if (showTotal && rows.length > 1) {
+      var dArea = 'M' + totalPts[0][0].toFixed(1) + ' ' + (T + ih).toFixed(1)
+        + ' L' + totalPts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L')
+        + ' L' + totalPts[totalPts.length - 1][0].toFixed(1) + ' ' + (T + ih).toFixed(1) + ' Z';
+      out += '<path d="' + dArea + '" fill="url(#chart-fill)"/>';
+      out += '<path class="line-total" d="M' + totalPts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L') + '"/>';
+    }
+
+    if (rows.length <= 24) {
+      if (showDep) {
+        depPts.forEach(function (p) {
+          out += '<circle class="dot-deposits" cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6"/>';
+        });
+      }
+      if (showTotal) {
+        totalPts.forEach(function (p, i) {
+          var r = i === totalPts.length - 1 ? 4.2 : 3;
+          out += '<circle class="dot-total" cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="' + r + '"/>';
+        });
+      }
+    } else if (showTotal) {
+      var last = totalPts[totalPts.length - 1];
+      out += '<circle class="dot-total" cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="4"/>';
+    }
+
+    out += '<line class="guide" id="chart-guide" x1="0" y1="' + T + '" x2="0" y2="' + (T + ih) + '" style="opacity:0"/>';
+    out += '<rect class="hit" id="chart-hit" x="' + L + '" y="' + T + '" width="' + iw + '" height="' + ih + '"/>';
+
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.innerHTML = out;
+
+    bindChart(rows, { W: W, H: H, L: L, T: T, iw: iw, ih: ih, X: X, Y: Y });
+  }
+
+  function bindChart(rows, geo) {
+    var svg = el.chart;
+    var tip = el.chartTip;
+    var guide = svg.querySelector('#chart-guide');
+    var hit = svg.querySelector('#chart-hit');
+    if (!hit) return;
+
+    function showAt(clientX) {
+      var rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      var px = ((clientX - rect.left) / rect.width) * geo.W;
+      var step = rows.length === 1 ? 1 : geo.iw / (rows.length - 1);
+      var idx = Math.max(0, Math.min(rows.length - 1, Math.round((px - geo.L) / step)));
+      var r = rows[idx];
+      var x = geo.X(idx);
+
+      if (guide) {
+        guide.setAttribute('x1', x.toFixed(1));
+        guide.setAttribute('x2', x.toFixed(1));
+        guide.style.opacity = '1';
+      }
+
+      var yv = state.series.total ? r.total : r.cumulative;
+      var y = geo.Y(yv);
+
+      tip.innerHTML = '<div class="tip-month">' + C.monthLabelKo(r.month) + '</div>'
+        + '<div class="tip-row"><span>총자본</span><b>' + C.fmtCompactWon(r.total) + '</b></div>'
+        + '<div class="tip-row"><span>누적 순입금</span><b>' + C.fmtCompactWon(r.cumulative) + '</b></div>'
+        + '<div class="tip-row"><span>이 달 순입금</span><b>' + C.fmtSigned(r.netMonth, C.fmtCompactWon) + '</b></div>'
+        + (r.change === null ? '' : '<div class="tip-row"><span>월간 증감</span><b>' + C.fmtSigned(r.change, C.fmtCompactWon) + '</b></div>');
+      tip.hidden = false;
+
+      var left = (x / geo.W) * rect.width;
+      var top = (y / geo.H) * rect.height - 10;
+      var tw = tip.offsetWidth || 140;
+      left = Math.max(tw / 2 + 4, Math.min(rect.width - tw / 2 - 4, left));
+      top = Math.max(tip.offsetHeight + 4, top);
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
+    }
+
+    function hide() {
+      tip.hidden = true;
+      if (guide) guide.style.opacity = '0';
+    }
+
+    hit.addEventListener('pointermove', function (e) { showAt(e.clientX); });
+    hit.addEventListener('pointerdown', function (e) { showAt(e.clientX); });
+    hit.addEventListener('pointerleave', function (e) {
+      if (e.pointerType === 'mouse') hide();
+    });
+    svg.addEventListener('pointerleave', function () { hide(); });
+  }
+
+  /* ---------------- 보유 · 매매 ---------------- */
+
+  function renderHoldings() {
+    var list = C.holdings(state.data, state.account);
+    var cost = list.reduce(function (s, h) { return s + h.costKRW; }, 0);
+    el.holdCount.textContent = list.length ? list.length + '종목' : '—';
+    el.holdCost.textContent = C.fmtCompactWon(cost);
+
+    if (!list.length) {
+      el.holdings.innerHTML = '<p class="empty-mini"><b>아직 보유 종목이 없어요</b>‘+ 매매’로 첫 매수를 남겨 보세요.</p>';
+      return;
+    }
+
+    el.holdings.innerHTML = list.map(function (h) {
+      var title = h.symbol || h.name;
+      var full = (h.symbol && h.name && h.name !== h.symbol) ? '<div class="holding-full">' + esc(h.name) + '</div>' : '';
+      return '<div class="holding">'
+        + '<div class="holding-top">'
+        + '<div class="holding-name"><div class="holding-symbol">' + esc(title)
+        + '<span class="cur">' + h.currency + '</span></div>' + full + '</div>'
+        + '<span class="account-tag">' + tintDot(h.account) + esc(h.account) + '</span>'
+        + '</div>'
+        + '<div class="holding-grid">'
+        + '<div><span>수량</span><b>' + C.fmtQty(h.qty) + '</b></div>'
+        + '<div><span>평균 매수단가</span><b>' + C.fmtPrice(h.avgNative, h.currency) + '</b></div>'
+        + '<div><span>매수금액</span><b title="' + C.fmtWon(h.costKRW) + '">' + C.fmtCompactWon(h.costKRW) + '</b></div>'
+        + '</div></div>';
+    }).join('');
+  }
+
+  function renderTrades() {
+    var list = C.tradesOf(state.data, state.account);
+    el.tradeSub.textContent = list.length ? list.length + '건' : '';
+
+    if (!list.length) {
+      el.tradeList.innerHTML = '<p class="empty-mini"><b>아직 매매 내역이 없어요</b>매수·매도를 남기면 보유 현황이 자동으로 계산돼요.</p>';
+      return;
+    }
+
+    var groups = {};
+    var order = [];
+    list.forEach(function (t) {
+      var m = t.date.slice(0, 7);
+      if (!groups[m]) { groups[m] = []; order.push(m); }
+      groups[m].push(t);
+    });
+
+    var html = '';
+    order.forEach(function (m) {
+      var items = groups[m];
+      var buySum = 0;
+      items.forEach(function (t) { if (t.side === 'buy') buySum += t.price * t.qty * (t.currency === 'USD' ? t.fx : 1); });
+      html += '<div class="record-month"><span>' + C.monthLabelKo(m) + ' · ' + items.length + '건</span>'
+        + '<span class="sum">매수 ' + C.fmtCompactWon(buySum) + '</span></div>';
+
+      items.forEach(function (t) {
+        var native = t.price * t.qty;
+        var krw = native * (t.currency === 'USD' ? t.fx : 1);
+        var title = t.symbol || t.name;
+        var sub = (t.symbol && t.name && t.name !== t.symbol) ? '<span class="nm">' + esc(t.name) + '</span>' : '';
+        var amountSub = t.currency === 'USD' ? '<span class="sub">약 ' + C.fmtCompactWon(krw) + '</span>' : '';
+        html += '<button type="button" class="record" data-trade="' + esc(t.id) + '">'
+          + '<div class="record-title"><span class="badge ' + t.side + '">' + (t.side === 'buy' ? '매수' : '매도') + '</span>'
+          + '<span class="sym">' + esc(title) + '</span>' + sub + '</div>'
+          + '<div class="record-sub"><span>' + C.dayLabel(t.date) + '</span><span>·</span><span>' + esc(t.account) + '</span>'
+          + '<span>·</span><span>' + C.fmtQty(t.qty) + '주 @ ' + C.fmtPrice(t.price, t.currency) + '</span></div>'
+          + '<div class="record-amount">' + C.fmtPrice(native, t.currency) + amountSub + '</div>'
+          + (t.memo ? '<div class="record-memo">' + esc(t.memo) + '</div>' : '')
+          + '</button>';
+      });
+    });
+    el.tradeList.innerHTML = html;
+  }
+
+  /* ---------------- 입출금 ---------------- */
+
+  function renderCash() {
+    var flows = C.cashflowsOf(state.data, state.account);
+    var monthly = C.monthlyCashflow(state.data, state.account);
+    var thisM = C.thisMonth();
+    var thisNet = monthly[thisM] ? monthly[thisM].net : 0;
+    el.cashMonth.textContent = C.fmtCompactWon(thisNet);
+    el.cashMonth.className = thisNet > 0 ? '' : (thisNet < 0 ? 'down' : '');
+    var totalNet = C.netDeposits(state.data, { account: state.account });
+    el.cashTotal.textContent = C.fmtCompactWon(totalNet);
+    el.cashTotal.className = totalNet < 0 ? 'down' : '';
+    el.cashSub.textContent = flows.length ? flows.length + '건' : '';
+
+    renderBars(monthly);
+
+    if (!flows.length) {
+      el.cashList.innerHTML = '<p class="empty-mini"><b>아직 입출금 내역이 없어요</b>매달 넣은 돈과 뺀 돈을 남겨 보세요.</p>';
+      return;
+    }
+
+    var groups = {};
+    var order = [];
+    flows.forEach(function (c) {
+      var m = c.date.slice(0, 7);
+      if (!groups[m]) { groups[m] = []; order.push(m); }
+      groups[m].push(c);
+    });
+
+    var html = '';
+    order.forEach(function (m) {
+      var items = groups[m];
+      var net = monthly[m] ? monthly[m].net : 0;
+      html += '<div class="record-month"><span>' + C.monthLabelKo(m) + ' · ' + items.length + '건</span>'
+        + '<span class="sum">' + C.fmtSigned(net, C.fmtCompactWon) + '</span></div>';
+      items.forEach(function (c) {
+        html += '<button type="button" class="record" data-cash="' + esc(c.id) + '">'
+          + '<div class="record-title"><span class="badge ' + c.type + '">' + (c.type === 'deposit' ? '입금' : '출금') + '</span>'
+          + '<span class="sym">' + esc(c.memo || (c.type === 'deposit' ? '현금 입금' : '현금 출금')) + '</span></div>'
+          + '<div class="record-sub"><span>' + C.dayLabel(c.date) + '</span><span>·</span><span>' + esc(c.account) + '</span></div>'
+          + '<div class="record-amount ' + c.type + '">' + (c.type === 'deposit' ? '+' : '−') + C.fmtInt(c.amount) + '원</div>'
+          + '</button>';
+      });
+    });
+    el.cashList.innerHTML = html;
+  }
+
+  function renderBars(monthly) {
+    var months = Object.keys(monthly).sort();
+    if (!months.length) {
+      el.cashBars.innerHTML = '<p class="empty-mini">입출금을 남기면 달마다 막대로 보여요.</p>';
+      return;
+    }
+    var vals = months.map(function (m) { return monthly[m].net; });
+    var hasNeg = vals.some(function (v) { return v < 0; });
+    var hasPos = vals.some(function (v) { return v > 0; });
+    var maxAbs = Math.max.apply(null, vals.map(Math.abs));
+    if (!maxAbs) maxAbs = 1;
+
+    var colW = 48;
+    var W = Math.max(months.length * colW, 300);
+    var H = 150;
+    var top = 22, bottom = 30;
+    var plotTop = top, plotBottom = H - bottom;
+    var base = plotBottom;
+    if (hasNeg && hasPos) base = plotTop + (plotBottom - plotTop) * 0.62;
+    else if (hasNeg) base = plotTop + 4;
+    var upH = base - plotTop;
+    var downH = plotBottom - base;
+
+    var offset = Math.max(0, (W - months.length * colW) / 2);
+    var out = '<div class="bars-scroll"><svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="월별 순입금 막대 그래프" style="width:' + W + 'px">';
+    out += '<line class="zero" x1="6" y1="' + base.toFixed(1) + '" x2="' + (W - 6) + '" y2="' + base.toFixed(1) + '"/>';
+
+    months.forEach(function (m, i) {
+      var v = monthly[m].net;
+      var h = (Math.abs(v) / maxAbs) * (v >= 0 ? upH : downH);
+      var x = offset + i * colW + (colW - 26) / 2;
+      var y = v >= 0 ? base - h : base;
+      var cls = v >= 0 ? 'bar-up' : 'bar-down';
+      var label = v === 0 ? '0' : C.fmtSigned(v, C.fmtCompact);
+      var ly = v >= 0 ? Math.max(12, y - 5) : Math.min(H - 20, y + h + 11);
+      out += '<rect class="' + cls + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="26" height="' + Math.max(2, h).toFixed(1) + '" rx="5">'
+        + '<title>' + C.monthLabelKo(m) + ' ' + C.fmtSigned(v, C.fmtCompactWon) + '</title></rect>';
+      out += '<text class="bar-value" x="' + (offset + i * colW + colW / 2).toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="middle">' + label + '</text>';
+      out += '<text class="bar-label" x="' + (offset + i * colW + colW / 2).toFixed(1) + '" y="' + (H - 9) + '" text-anchor="middle">' + m.slice(5, 7) + '월</text>';
+    });
+    out += '</svg></div>';
+    el.cashBars.innerHTML = out;
+  }
+
+  /* ---------------- 매매 모달 ---------------- */
+
+  function chipHTML(accounts, selected, prefix) {
+    var html = '';
+    accounts.forEach(function (name, i) {
+      html += '<button type="button" class="chip' + (selected === name ? ' is-on' : '') + '" data-' + prefix + '="' + i + '">'
+        + tintDot(name) + esc(name) + '</button>';
+    });
+    return html;
+  }
+
+  function setSeg(container, attr, value) {
+    Array.prototype.forEach.call(container.querySelectorAll('button'), function (b) {
+      b.classList.toggle('is-on', b.getAttribute(attr) === value);
+    });
+  }
+
+  function openTrade(id) {
+    var t = id ? state.data.trades.filter(function (x) { return x.id === id; })[0] : null;
+    state.tradeEditId = t ? t.id : null;
+    form.trade.account = t ? t.account : (state.account !== C.ALL ? state.account : state.data.accounts[0]);
+    form.trade.side = t ? t.side : 'buy';
+    form.trade.currency = t ? t.currency : 'KRW';
+
+    el.tradeTitle.textContent = t ? '매매 수정' : '매매 추가';
+    el.tfAccounts.innerHTML = chipHTML(state.data.accounts, form.trade.account, 'acc');
+    setSeg(el.tfSide, 'data-side', form.trade.side);
+    setSeg(el.tfCurrency, 'data-cur', form.trade.currency);
+    el.tfDate.value = t ? t.date : C.todayISO();
+    el.tfName.value = t ? t.name : '';
+    el.tfSymbol.value = t ? t.symbol : '';
+    el.tfPrice.value = t ? t.price : '';
+    el.tfQty.value = t ? t.qty : '';
+    el.tfFx.value = t ? (t.fx || state.data.settings.usdRate) : state.data.settings.usdRate;
+    el.tfMemo.value = t ? t.memo : '';
+    el.tfFxField.hidden = form.trade.currency !== 'USD';
+    el.tfDelete.hidden = !t;
+    el.tfError.hidden = true;
+    updateTradePreview();
+    openModal(el.tradeModal, t ? null : '#tf-name');
+  }
+
+  function updateTradePreview() {
+    var price = C.toNumber(el.tfPrice.value);
+    var qty = C.toNumber(el.tfQty.value);
+    var cur = form.trade.currency;
+    var fx = cur === 'USD' ? C.toNumber(el.tfFx.value) : 1;
+    var native = price * qty;
+    if (!price && !qty) {
+      el.tfPreview.textContent = '단가와 수량을 넣으면 금액이 계산돼요.';
+      return;
+    }
+    var html = (form.trade.side === 'sell' ? '매도 금액 ' : '매수 금액 ') + '<b>' + C.fmtPrice(native, cur) + '</b>';
+    if (cur === 'USD' && fx > 0) html += ' · 약 ' + C.fmtWon(native * fx);
+    el.tfPreview.innerHTML = html;
+  }
+
+  function tradeError(message) {
+    el.tfError.textContent = message;
+    el.tfError.hidden = false;
+  }
+
+  async function saveTrade() {
+    el.tfError.hidden = true;
+    var item = {
+      id: state.tradeEditId || C.newId('t'),
+      date: el.tfDate.value,
+      account: form.trade.account,
+      side: form.trade.side,
+      currency: form.trade.currency,
+      symbol: el.tfSymbol.value.trim().toUpperCase(),
+      name: el.tfName.value.trim(),
+      price: C.toNumber(el.tfPrice.value),
+      qty: C.toNumber(el.tfQty.value),
+      fx: form.trade.currency === 'USD' ? C.toNumber(el.tfFx.value) : 1,
+      memo: el.tfMemo.value.trim()
+    };
+    if (!item.account) return tradeError('계좌를 골라 주세요.');
+    if (!item.date) return tradeError('날짜를 넣어 주세요.');
+    if (!item.symbol && !item.name) return tradeError('종목명이나 티커를 넣어 주세요.');
+    if (!(item.price > 0)) return tradeError('단가를 0보다 크게 넣어 주세요.');
+    if (!(item.qty > 0)) return tradeError('수량을 0보다 크게 넣어 주세요.');
+    if (item.currency === 'USD' && !(item.fx > 0)) return tradeError('환율을 넣어 주세요.');
+
+    var existing = state.tradeEditId ? state.data.trades.filter(function (x) { return x.id === state.tradeEditId; })[0] : null;
+    if (existing) item.createdAt = existing.createdAt;
+    var norm = C.normalizeTrade(item, state.data.settings);
+    if (!norm) return tradeError('내용을 확인해 주세요.');
+
+    if (norm.side === 'sell') {
+      var probe = { trades: state.data.trades.filter(function (x) { return x.id !== norm.id; }) };
+      var list = C.holdings(probe, norm.account);
+      var key = norm.account + '|' + norm.currency + '|' + (norm.symbol || norm.name);
+      var held = 0;
+      list.forEach(function (h) { if (h.key === key) held = h.qty; });
+      if (norm.qty > held + 0.0000001) {
+        var ok = await askConfirm({
+          title: '보유 수량보다 많아요',
+          message: '지금 보유 ' + C.fmtQty(held) + '주인데 ' + C.fmtQty(norm.qty) + '주를 매도하려 해요. 그래도 저장할까요?',
+          okText: '저장',
+          danger: false
+        });
+        if (!ok) return;
+      }
+    }
+
+    if (existing) {
+      state.data.trades = state.data.trades.map(function (x) { return x.id === norm.id ? norm : x; });
+    } else {
+      state.data.trades.push(norm);
+    }
+    if (norm.currency === 'USD') state.data.settings.usdRate = norm.fx;
+    commit();
+    closeModal(el.tradeModal);
+    toast(existing ? '매매를 고쳤어요.' : '매매를 저장했어요.');
+  }
+
+  async function deleteTrade() {
+    if (!state.tradeEditId) return;
+    var ok = await askConfirm({ title: '매매를 삭제할까요?', message: '삭제하면 보유 현황과 그래프의 원가 계산에서 빠져요.', okText: '삭제' });
+    if (!ok) return;
+    var id = state.tradeEditId;
+    state.data.trades = state.data.trades.filter(function (x) { return x.id !== id; });
+    state.data.deleted.trades[id] = new Date().toISOString();
+    state.tradeEditId = null;
+    commit();
+    closeModal(el.tradeModal);
+    toast('매매를 삭제했어요.');
+  }
+
+  /* ---------------- 입출금 모달 ---------------- */
+
+  function openCash(id) {
+    var c = id ? state.data.cashflows.filter(function (x) { return x.id === id; })[0] : null;
+    state.cashEditId = c ? c.id : null;
+    form.cash.account = c ? c.account : (state.account !== C.ALL ? state.account : state.data.accounts[0]);
+    form.cash.type = c ? c.type : 'deposit';
+    el.cashTitle.textContent = c ? '입출금 수정' : '입출금 추가';
+    el.cfAccounts.innerHTML = chipHTML(state.data.accounts, form.cash.account, 'acc');
+    setSeg(el.cfType, 'data-type', form.cash.type);
+    el.cfDate.value = c ? c.date : C.todayISO();
+    el.cfAmount.value = c ? C.fmtInt(c.amount) : '';
+    el.cfMemo.value = c ? c.memo : '';
+    el.cfDelete.hidden = !c;
+    el.cfError.hidden = true;
+    openModal(el.cashModal, c ? null : '#cf-amount');
+  }
+
+  function cashError(m) { el.cfError.textContent = m; el.cfError.hidden = false; }
+
+  function saveCash() {
+    el.cfError.hidden = true;
+    var amount = Math.abs(C.toNumber(el.cfAmount.value));
+    if (!form.cash.account) return cashError('계좌를 골라 주세요.');
+    if (!el.cfDate.value) return cashError('날짜를 넣어 주세요.');
+    if (!(amount > 0)) return cashError('금액을 넣어 주세요.');
+    var existing = state.cashEditId ? state.data.cashflows.filter(function (x) { return x.id === state.cashEditId; })[0] : null;
+    var item = C.normalizeCashflow({
+      id: state.cashEditId || C.newId('c'),
+      date: el.cfDate.value,
+      account: form.cash.account,
+      type: form.cash.type,
+      amount: amount,
+      memo: el.cfMemo.value.trim(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString()
+    });
+    if (!item) return cashError('내용을 확인해 주세요.');
+    if (existing) {
+      state.data.cashflows = state.data.cashflows.map(function (x) { return x.id === item.id ? item : x; });
+    } else {
+      state.data.cashflows.push(item);
+    }
+    commit();
+    closeModal(el.cashModal);
+    toast(existing ? '입출금을 고쳤어요.' : (item.type === 'deposit' ? '입금을 기록했어요.' : '출금을 기록했어요.'));
+  }
+
+  async function deleteCash() {
+    if (!state.cashEditId) return;
+    var ok = await askConfirm({ title: '입출금을 삭제할까요?', message: '삭제하면 누적 순입금과 그래프에서 빠져요.', okText: '삭제' });
+    if (!ok) return;
+    var id = state.cashEditId;
+    state.data.cashflows = state.data.cashflows.filter(function (x) { return x.id !== id; });
+    state.data.deleted.cashflows[id] = new Date().toISOString();
+    state.cashEditId = null;
+    commit();
+    closeModal(el.cashModal);
+    toast('입출금을 삭제했어요.');
+  }
+
+  /* ---------------- 스냅샷 모달 ---------------- */
+
+  function openSnapshot(month) {
+    var m = month || C.thisMonth();
+    var existing = C.snapshotOf(state.data, m);
+    state.snapMonth = existing ? existing.month : null;
+    form.snap.mode = existing ? existing.mode : 'accounts';
+    el.snapTitle.textContent = existing ? '스냅샷 수정' : '월별 자본 스냅샷';
+    el.sfMonth.value = m;
+    setSeg(el.sfMode, 'data-mode', form.snap.mode);
+    el.sfAccounts.hidden = form.snap.mode !== 'accounts';
+    el.sfTotal.hidden = form.snap.mode !== 'total';
+    el.sfTotalValue.value = existing && existing.mode === 'total' ? C.fmtInt(existing.total) : '';
+    el.sfTotalCash.value = existing && existing.mode === 'total' && existing.cash ? C.fmtInt(existing.cash) : '';
+    el.sfMemo.value = existing ? existing.memo : '';
+    el.sfDelete.hidden = !existing;
+    el.sfError.hidden = true;
+    el.sfHint.textContent = existing
+      ? '이 달 기록을 고치면 아래 그래프와 표도 함께 바뀌어요.'
+      : '그 달 말일 기준으로 적어 주세요. 계좌별로 나눠 적으면 계좌별 보기에서도 볼 수 있어요.';
+    renderSnapAccounts(existing);
+    updateSnapSum();
+    openModal(el.snapshotModal, null);
+  }
+
+  function renderSnapAccounts(existing) {
+    var html = '';
+    state.data.accounts.forEach(function (name, i) {
+      var a = existing && existing.mode === 'accounts' && existing.accounts[name] ? existing.accounts[name] : null;
+      html += '<div class="snap-acc">'
+        + '<div class="snap-acc-head">' + tintDot(name) + esc(name) + '</div>'
+        + '<div class="snap-acc-inputs">'
+        + '<div><label>평가금</label><input class="input num" data-snap-i="' + i + '" data-kind="value" inputmode="numeric" data-int="1" placeholder="0" value="' + (a && a.value ? C.fmtInt(a.value) : '') + '"></div>'
+        + '<div><label>현금</label><input class="input num" data-snap-i="' + i + '" data-kind="cash" inputmode="numeric" data-int="1" placeholder="0" value="' + (a && a.cash ? C.fmtInt(a.cash) : '') + '"></div>'
+        + '</div></div>';
+    });
+    el.sfAccounts.innerHTML = html;
+  }
+
+  function readSnapAccounts() {
+    var map = {};
+    Array.prototype.forEach.call(el.sfAccounts.querySelectorAll('[data-snap-i]'), function (input) {
+      var i = Number(input.getAttribute('data-snap-i'));
+      var name = state.data.accounts[i];
+      var kind = input.getAttribute('data-kind');
+      var v = C.toNumber(input.value);
+      if (!name) return;
+      if (!map[name]) map[name] = { value: 0, cash: 0 };
+      map[name][kind] = v;
+    });
+    return map;
+  }
+
+  function updateSnapSum() {
+    var value = 0, cash = 0;
+    if (form.snap.mode === 'accounts') {
+      var map = readSnapAccounts();
+      Object.keys(map).forEach(function (k) { value += map[k].value; cash += map[k].cash; });
+    } else {
+      value = C.toNumber(el.sfTotalValue.value) - C.toNumber(el.sfTotalCash.value);
+      cash = C.toNumber(el.sfTotalCash.value);
+      if (value < 0) value = 0;
+    }
+    el.sfSumValue.textContent = C.fmtWon(value);
+    el.sfSumCash.textContent = C.fmtWon(cash);
+    el.sfSumTotal.textContent = C.fmtWon(value + cash);
+    if (el.sfLive) el.sfLive.textContent = '총자본 ' + C.fmtWon(value + cash);
+  }
+
+  function switchSnapMode(mode) {
+    if (mode === form.snap.mode) return;
+    if (mode === 'total') {
+      var map = readSnapAccounts();
+      var total = 0;
+      Object.keys(map).forEach(function (k) { total += map[k].value + map[k].cash; });
+      if (total && !C.toNumber(el.sfTotalValue.value)) el.sfTotalValue.value = C.fmtInt(total);
+    }
+    form.snap.mode = mode;
+    setSeg(el.sfMode, 'data-mode', mode);
+    el.sfAccounts.hidden = mode !== 'accounts';
+    el.sfTotal.hidden = mode !== 'total';
+    updateSnapSum();
+  }
+
+  function snapError(m) { el.sfError.textContent = m; el.sfError.hidden = false; }
+
+  async function saveSnapshot() {
+    el.sfError.hidden = true;
+    var month = C.monthOf(el.sfMonth.value);
+    if (!month) return snapError('기준 월을 골라 주세요.');
+    var existing = C.snapshotOf(state.data, month);
+    var mode = form.snap.mode;
+    var map = mode === 'accounts' ? readSnapAccounts() : {};
+    var total = 0, cash = 0, value = 0;
+
+    if (mode === 'accounts') {
+      Object.keys(map).forEach(function (k) {
+        value += map[k].value;
+        cash += map[k].cash;
+      });
+      total = value + cash;
+      if (total <= 0) return snapError('계좌별 평가금이나 현금을 하나 이상 적어 주세요.');
+    } else {
+      total = C.toNumber(el.sfTotalValue.value);
+      cash = C.toNumber(el.sfTotalCash.value);
+      if (total <= 0) return snapError('총 평가자본을 넣어 주세요.');
+      if (cash > total) return snapError('현금이 총 평가자본보다 클 수 없어요.');
+    }
+
+    var snap = C.normalizeSnapshot({
+      month: month,
+      mode: mode,
+      accounts: map,
+      total: total,
+      cash: cash,
+      memo: el.sfMemo.value.trim(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    });
+    if (!snap) return snapError('내용을 확인해 주세요.');
+
+    if (existing && existing.month !== snap.month) {
+      state.data.snapshots = state.data.snapshots.filter(function (s) { return s.month !== existing.month; });
+      state.data.deleted.snapshots[existing.month] = new Date().toISOString();
+    }
+    var replaced = false;
+    state.data.snapshots = state.data.snapshots.map(function (s) {
+      if (s.month === snap.month) { replaced = true; return snap; }
+      return s;
+    });
+    if (!replaced) state.data.snapshots.push(snap);
+    state.data.snapshots.sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+    delete state.data.deleted.snapshots[snap.month];
+
+    commit();
+    closeModal(el.snapshotModal);
+    toast(existing ? '스냅샷을 고쳤어요.' : C.monthLabelKo(snap.month) + ' 스냅샷을 남겼어요.');
+  }
+
+  async function deleteSnapshot() {
+    var month = C.monthOf(el.sfMonth.value);
+    if (!month) return;
+    var existing = C.snapshotOf(state.data, month);
+    if (!existing) return;
+    var ok = await askConfirm({
+      title: '스냅샷을 삭제할까요?',
+      message: C.monthLabelKo(month) + ' 기록을 지우면 그래프와 표에서도 빠져요.',
+      okText: '삭제'
+    });
+    if (!ok) return;
+    state.data.snapshots = state.data.snapshots.filter(function (s) { return s.month !== month; });
+    state.data.deleted.snapshots[month] = new Date().toISOString();
+    state.snapMonth = null;
+    commit();
+    closeModal(el.snapshotModal);
+    toast('스냅샷을 삭제했어요.');
+  }
+
+  /* ---------------- 설정 ---------------- */
+
+  function openSettings() {
+    el.setFx.value = C.fmtInt(state.data.settings.usdRate);
+    el.setAccounts.textContent = state.data.accounts.join(' · ');
+    el.setAccountName.value = '';
+    el.setNewPin.value = '';
+    el.setNewPin2.value = '';
+    var until = K.rememberedUntil();
+    if (until) {
+      el.setRememberNote.textContent = until.toLocaleDateString('ko-KR') + '까지 이 기기에서 기억해요.';
+      el.setRememberClear.hidden = false;
+    } else {
+      el.setRememberNote.textContent = '이 기기에서는 비밀번호를 기억하지 않아요.';
+      el.setRememberClear.hidden = true;
+    }
+    el.setVersion.textContent = '나만의 주식 기록 v1 · PBKDF2-SHA256 / AES-GCM 256';
+    openModal(el.settingsModal);
+  }
+
+  function saveFx() {
+    var v = C.toNumber(el.setFx.value);
+    if (!(v > 0)) { toast('환율을 1보다 크게 넣어 주세요.'); return; }
+    state.data.settings.usdRate = v;
+    el.setFx.value = C.fmtInt(v);
+    commit();
+    toast('기본 환율을 ' + C.fmtInt(v) + '원으로 저장했어요.');
+  }
+
+  function addAccount(name) {
+    name = String(name || '').trim().replace(/\s+/g, ' ');
+    if (!name) return '계좌 이름을 넣어 주세요.';
+    if (name.length > 20) return '계좌 이름은 20자까지 쓸 수 있어요.';
+    if (state.data.accounts.indexOf(name) >= 0) return '이미 있는 계좌예요.';
+    state.data.accounts.push(name);
+    commit();
+    return '';
+  }
+
+  async function changePin() {
+    var p1 = el.setNewPin.value.trim();
+    var p2 = el.setNewPin2.value.trim();
+    if (p1.length < 4) { toast('새 비밀번호를 4자리 이상으로 정해 주세요.'); return; }
+    if (p1 !== p2) { toast('두 번 넣은 비밀번호가 달라요.'); return; }
+    try {
+      var salt = K.newSalt();
+      var key = await K.deriveKey(p1, salt, K.ITER);
+      state.key = key;
+      state.salt = salt;
+      state.iter = K.ITER;
+      await K.saveSession(key, salt, K.ITER);
+      K.clearRemember();
+      await saveNow({ retried: true });
+      el.setNewPin.value = '';
+      el.setNewPin2.value = '';
+      el.setRememberNote.textContent = '이 기기에서는 비밀번호를 기억하지 않아요.';
+      el.setRememberClear.hidden = true;
+      toast('비밀번호를 바꿨어요. 다른 기기에서는 새 비밀번호를 넣어 주세요.');
+    } catch (e) {
+      toast('비밀번호를 바꾸지 못했어요.');
+    }
+  }
+
+  function exportData() {
+    try {
+      var payload = {
+        app: '나만의 주식 기록',
+        exportedAt: new Date().toISOString(),
+        data: state.data
+      };
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = '나만의 주식 기록 ' + C.todayISO() + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      toast('JSON 파일을 내려받았어요.');
+    } catch (e) {
+      toast('내려받지 못했어요.');
+    }
+  }
+
+  /* ---------------- 동기화 연결 ---------------- */
+
+  function openSync() {
+    el.syncRepo.value = S.config().repo;
+    el.syncToken.value = '';
+    el.syncMsg.textContent = '';
+    el.syncMsg.className = 'sync-msg';
+    syncUI();
+    openModal(el.syncModal);
+  }
+
+  async function connectSync() {
+    if (state.connecting) return;
+    var token = el.syncToken.value.trim() || S.config().token;
+    var repo = S.normalizeRepo(el.syncRepo.value);
+    if (!token) {
+      el.syncMsg.textContent = 'GitHub 토큰을 넣어 주세요.';
+      el.syncMsg.className = 'sync-msg error';
+      return;
+    }
+    state.connecting = true;
+    el.syncConnect.disabled = true;
+    el.syncConnect.textContent = '확인 중…';
+    el.syncMsg.textContent = '';
+    S.setConfig({ token: token, repo: repo });
+    setSyncPhase('syncing', '연결을 확인하고 있어요.');
+    try {
+      var info = await S.checkRepo();
+      if (!info.canPush) throw new Error('이 토큰으로는 저장소에 쓸 수 없어요. 토큰 권한(repo)을 확인해 주세요.');
+
+      var remote = await S.fetchRemote();
+      if (remote.envelope) {
+        if (remote.envelope.salt !== state.salt) {
+          throw new Error('저장소의 기록이 다른 비밀번호로 암호화되어 있어요. 지금 비밀번호로는 열 수 없어요.');
+        }
+        var payload;
+        try { payload = await K.decryptPayload(state.key, remote.envelope); }
+        catch (e) { throw new Error('저장소의 기록을 열지 못했어요.'); }
+        var merged = C.mergeData(state.data, payload);
+        if (C.fingerprint(merged) !== C.fingerprint(state.data)) {
+          state.data = merged;
+          render();
+        }
+        state.sha = remote.sha;
+      } else {
+        state.sha = null;
+      }
+
+      var res = await saveNow({ retried: true });
+      if (!res || !res.ok) throw new Error((res && res.error && res.error.message) || '저장하지 못했어요.');
+      startPolling();
+      el.syncToken.value = '';
+      el.syncMsg.textContent = '연결됐어요. 이제 기록이 바뀔 때마다 GitHub에 암호화해 저장돼요.';
+      el.syncMsg.className = 'sync-msg ok';
+      toast('GitHub 동기화를 연결했어요.');
+    } catch (err) {
+      setSyncPhase('error', (err && err.message) || '연결하지 못했어요.');
+      el.syncMsg.textContent = (err && err.message) || '연결하지 못했어요.';
+      el.syncMsg.className = 'sync-msg error';
+    } finally {
+      state.connecting = false;
+      el.syncConnect.disabled = false;
+      el.syncConnect.textContent = '연결 확인 및 지금 동기화';
+      syncUI();
+    }
+  }
+
+  async function disconnectSync() {
+    var ok = await askConfirm({
+      title: '동기화를 끊을까요?',
+      message: '토큰만 지우고 기록은 이 기기에 남아요. 다시 연결하면 이어서 쓸 수 있어요.',
+      okText: '연결 해제',
+      danger: false
+    });
+    if (!ok) return;
+    S.disconnect();
+    stopPolling();
+    setSyncPhase('off');
+    el.syncToken.value = '';
+    el.syncMsg.textContent = '이 기기에만 저장하고 있어요.';
+    el.syncMsg.className = 'sync-msg';
+    toast('동기화를 끊었어요.');
+  }
+
+  /* ---------------- 이벤트 ---------------- */
+
+  function bindForms() {
+    el.unlockForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      unlock(el.pinInput.value.trim());
+    });
+
+    el.setupForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      doSetup();
+    });
+    el.setupBack.addEventListener('click', function () { showLock(); });
+
+    el.btnLock.addEventListener('click', function () {
+      lockApp();
+    });
+
+    el.accountChips.addEventListener('click', function (e) {
+      var b = e.target.closest('.chip');
+      if (!b) return;
+      if (b.getAttribute('data-add')) { openAccountModal(); return; }
+      var i = Number(b.getAttribute('data-i'));
+      state.account = i < 0 ? C.ALL : state.data.accounts[i];
+      saveUI();
+      render();
+    });
+
+    el.tabs.addEventListener('click', function (e) {
+      var b = e.target.closest('.tab');
+      if (!b) return;
+      state.view = b.getAttribute('data-view');
+      saveUI();
+      renderTabs();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    el.legend.addEventListener('click', function (e) {
+      var b = e.target.closest('.legend-item');
+      if (!b) return;
+      var key = b.getAttribute('data-series');
+      state.series[key] = !state.series[key];
+      saveUI();
+      renderChart();
+    });
+
+    el.snapTable.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-month]');
+      if (!b) return;
+      openSnapshot(b.getAttribute('data-month'));
+    });
+
+    el.tradeList.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-trade]');
+      if (!b) return;
+      openTrade(b.getAttribute('data-trade'));
+    });
+
+    el.cashList.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cash]');
+      if (!b) return;
+      openCash(b.getAttribute('data-cash'));
+    });
+
+    el.btnSnapshot.addEventListener('click', function () { openSnapshot(); });
+    el.btnTrade.addEventListener('click', function () { openTrade(); });
+    el.btnCash.addEventListener('click', function () { openCash(); });
+
+    /* 매매 모달 */
+    el.tradeClose.addEventListener('click', function () { closeModal(el.tradeModal); });
+    el.tradeModal.addEventListener('click', function (e) { if (e.target === el.tradeModal) closeModal(el.tradeModal); });
+    el.tfAccounts.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-acc]');
+      if (!b) return;
+      form.trade.account = state.data.accounts[Number(b.getAttribute('data-acc'))];
+      el.tfAccounts.innerHTML = chipHTML(state.data.accounts, form.trade.account, 'acc');
+    });
+    el.tfSide.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-side]');
+      if (!b) return;
+      form.trade.side = b.getAttribute('data-side');
+      setSeg(el.tfSide, 'data-side', form.trade.side);
+      updateTradePreview();
+    });
+    el.tfCurrency.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cur]');
+      if (!b) return;
+      form.trade.currency = b.getAttribute('data-cur');
+      setSeg(el.tfCurrency, 'data-cur', form.trade.currency);
+      el.tfFxField.hidden = form.trade.currency !== 'USD';
+      if (form.trade.currency === 'USD' && !C.toNumber(el.tfFx.value)) {
+        el.tfFx.value = state.data.settings.usdRate;
+      }
+      updateTradePreview();
+    });
+    [el.tfPrice, el.tfQty, el.tfFx].forEach(function (n) {
+      n.addEventListener('input', updateTradePreview);
+    });
+    el.tfSave.addEventListener('click', saveTrade);
+    el.tfDelete.addEventListener('click', deleteTrade);
+
+    /* 입출금 모달 */
+    el.cashClose.addEventListener('click', function () { closeModal(el.cashModal); });
+    el.cashModal.addEventListener('click', function (e) { if (e.target === el.cashModal) closeModal(el.cashModal); });
+    el.cfAccounts.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-acc]');
+      if (!b) return;
+      form.cash.account = state.data.accounts[Number(b.getAttribute('data-acc'))];
+      el.cfAccounts.innerHTML = chipHTML(state.data.accounts, form.cash.account, 'acc');
+    });
+    el.cfType.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-type]');
+      if (!b) return;
+      form.cash.type = b.getAttribute('data-type');
+      setSeg(el.cfType, 'data-type', form.cash.type);
+    });
+    el.cfSave.addEventListener('click', saveCash);
+    el.cfDelete.addEventListener('click', deleteCash);
+
+    /* 스냅샷 모달 */
+    el.snapClose.addEventListener('click', function () { closeModal(el.snapshotModal); });
+    el.snapshotModal.addEventListener('click', function (e) { if (e.target === el.snapshotModal) closeModal(el.snapshotModal); });
+    el.sfMode.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-mode]');
+      if (!b) return;
+      switchSnapMode(b.getAttribute('data-mode'));
+    });
+    el.sfAccounts.addEventListener('input', updateSnapSum);
+    el.sfTotalValue.addEventListener('input', updateSnapSum);
+    el.sfTotalCash.addEventListener('input', updateSnapSum);
+    el.sfMonth.addEventListener('change', function () {
+      var m = C.monthOf(el.sfMonth.value);
+      if (!m) return;
+      var existing = C.snapshotOf(state.data, m);
+      state.snapMonth = existing ? existing.month : null;
+      el.snapTitle.textContent = existing ? '스냅샷 수정' : '월별 자본 스냅샷';
+      el.sfDelete.hidden = !existing;
+      el.sfError.hidden = true;
+      if (existing) {
+        form.snap.mode = existing.mode;
+        setSeg(el.sfMode, 'data-mode', form.snap.mode);
+        el.sfAccounts.hidden = form.snap.mode !== 'accounts';
+        el.sfTotal.hidden = form.snap.mode !== 'total';
+        el.sfTotalValue.value = existing.mode === 'total' ? C.fmtInt(existing.total) : '';
+        el.sfTotalCash.value = existing.mode === 'total' && existing.cash ? C.fmtInt(existing.cash) : '';
+        el.sfMemo.value = existing.memo;
+        renderSnapAccounts(existing);
+        updateSnapSum();
+        el.sfHint.textContent = '이 달 기록을 고치면 그래프와 표도 함께 바뀌어요.';
+      } else {
+        el.sfMemo.value = '';
+        el.sfTotalValue.value = '';
+        el.sfTotalCash.value = '';
+        renderSnapAccounts(null);
+        updateSnapSum();
+        el.sfHint.textContent = '그 달 말일 기준으로 적어 주세요.';
+      }
+    });
+    el.sfSave.addEventListener('click', saveSnapshot);
+    el.sfDelete.addEventListener('click', deleteSnapshot);
+
+    /* 동기화 */
+    el.btnSync.addEventListener('click', openSync);
+    el.syncClose.addEventListener('click', function () { closeModal(el.syncModal); });
+    el.syncModal.addEventListener('click', function (e) { if (e.target === el.syncModal) closeModal(el.syncModal); });
+    el.syncConnect.addEventListener('click', connectSync);
+    el.syncUnlink.addEventListener('click', disconnectSync);
+
+    /* 설정 */
+    el.btnSettings.addEventListener('click', openSettings);
+    el.settingsClose.addEventListener('click', function () { closeModal(el.settingsModal); });
+    el.settingsDone.addEventListener('click', function () { closeModal(el.settingsModal); });
+    el.settingsModal.addEventListener('click', function (e) { if (e.target === el.settingsModal) closeModal(el.settingsModal); });
+    el.setFxSave.addEventListener('click', saveFx);
+    el.setAccountAdd.addEventListener('click', function () {
+      var err = addAccount(el.setAccountName.value);
+      if (err) { toast(err); return; }
+      el.setAccountName.value = '';
+      el.setAccounts.textContent = state.data.accounts.join(' · ');
+      toast('계좌를 추가했어요.');
+    });
+    el.setPinSave.addEventListener('click', changePin);
+    el.setRememberClear.addEventListener('click', function () {
+      K.clearRemember();
+      el.setRememberNote.textContent = '이 기기에서는 비밀번호를 기억하지 않아요.';
+      el.setRememberClear.hidden = true;
+      toast('이 기기 기억을 지웠어요.');
+    });
+    el.setExport.addEventListener('click', exportData);
+
+    /* 계좌 추가 */
+    el.accountCancel.addEventListener('click', function () { closeModal(el.accountModal); });
+    el.accountModal.addEventListener('click', function (e) { if (e.target === el.accountModal) closeModal(el.accountModal); });
+    el.accountSave.addEventListener('click', function () {
+      var err = addAccount(el.accountName.value);
+      if (err) { el.accountError.textContent = err; el.accountError.hidden = false; return; }
+      closeModal(el.accountModal);
+      toast('계좌를 추가했어요.');
+    });
+    el.accountName.addEventListener('input', function () { el.accountError.hidden = true; });
+
+    /* 확인 */
+    el.confirmCancel.addEventListener('click', function () { settleConfirm(false); });
+    el.confirmOk.addEventListener('click', function () { settleConfirm(true); });
+    el.confirmModal.addEventListener('click', function (e) { if (e.target === el.confirmModal) settleConfirm(false); });
+
+    /* 숫자 입력: 포커스 때 쉼표를 떼고, 벗어날 때 정수는 쉼표를 붙입니다. */
+    document.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('num')) {
+        var v = t.value.replace(/,/g, '');
+        if (t.value !== v) t.value = v;
+      }
+    });
+    document.addEventListener('focusout', function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('num') && t.getAttribute('data-int') === '1') {
+        var n = C.toNumber(t.value);
+        t.value = n ? C.fmtInt(n) : '';
+      }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && openStack.length) {
+        e.preventDefault();
+        if (openStack[openStack.length - 1] === el.confirmModal) settleConfirm(false);
+        else closeTop();
+      }
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        if (state.unlocked && state.dirty) saveNow();
+        return;
+      }
+      if (state.unlocked && S.config().hasToken && !state.dirty) pull({ silent: true });
+    });
+
+    root.addEventListener('online', function () {
+      if (state.unlocked && S.config().hasToken) pull({ silent: true });
+    });
+
+    root.addEventListener('storage', function (e) {
+      if (e && e.key === 'my-stocks:sync') {
+        S.readCfg();
+        syncUI();
+      }
+    });
+  }
+
+  function openAccountModal() {
+    el.accountName.value = '';
+    el.accountError.hidden = true;
+    openModal(el.accountModal, '#account-name');
+  }
+
+  /* ---------------- 시작 ---------------- */
+
+  function cacheEls() {
+    var map = {
+      lock: 'lock', lockSub: 'lock-sub', unlockForm: 'unlock-form', pinInput: 'pin-input',
+      unlockBtn: 'unlock-btn', lockError: 'lock-error', optSession: 'opt-session', optRemember: 'opt-remember',
+      setup: 'setup', setupForm: 'setup-form', setupPin: 'setup-pin', setupPin2: 'setup-pin2',
+      setupBtn: 'setup-btn', setupError: 'setup-error', setupBack: 'setup-back',
+      app: 'app', summary: 'summary', btnSync: 'btn-sync', syncDot: 'sync-dot',
+      btnSettings: 'btn-settings', btnLock: 'btn-lock', accountChips: 'account-chips', tabs: 'tabs',
+      viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash',
+      heroCard: 'hero-card', heroAsOf: 'hero-asof', heroTotal: 'hero-total', heroDeposit: 'hero-deposit',
+      heroPl: 'hero-pl', heroPct: 'hero-pct', heroNote: 'hero-note',
+      legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
+      snapSub: 'snap-sub', btnSnapshot: 'btn-snapshot', snapTable: 'snap-table',
+      holdCount: 'hold-count', holdCost: 'hold-cost', holdings: 'holdings',
+      tradeSub: 'trade-sub', btnTrade: 'btn-trade', tradeList: 'trade-list',
+      cashMonth: 'cash-month', cashTotal: 'cash-total', btnCash: 'btn-cash',
+      cashBars: 'cash-bars', cashSub: 'cash-sub', cashList: 'cash-list',
+      tradeModal: 'trade-modal', tradeTitle: 'trade-title', tradeClose: 'trade-close', tradeForm: 'trade-form',
+      tfAccounts: 'tf-accounts', tfSide: 'tf-side', tfCurrency: 'tf-currency', tfDate: 'tf-date',
+      tfFxField: 'tf-fx-field', tfFx: 'tf-fx', tfName: 'tf-name', tfSymbol: 'tf-symbol',
+      tfPrice: 'tf-price', tfQty: 'tf-qty', tfPreview: 'tf-preview', tfMemo: 'tf-memo',
+      tfError: 'tf-error', tfDelete: 'tf-delete', tfSave: 'tf-save',
+      cashModal: 'cash-modal', cashTitle: 'cash-title', cashClose: 'cash-close', cashForm: 'cash-form',
+      cfAccounts: 'cf-accounts', cfType: 'cf-type', cfDate: 'cf-date', cfAmount: 'cf-amount',
+      cfMemo: 'cf-memo', cfError: 'cf-error', cfDelete: 'cf-delete', cfSave: 'cf-save',
+      snapshotModal: 'snapshot-modal', snapTitle: 'snap-title', snapClose: 'snap-close', snapForm: 'snap-form',
+      sfMonth: 'sf-month', sfMode: 'sf-mode', sfAccounts: 'sf-accounts', sfTotal: 'sf-total', sfLive: 'sf-live', chartNote: 'chart-note',
+      sfTotalValue: 'sf-total-value', sfTotalCash: 'sf-total-cash', sfSumValue: 'sf-sum-value',
+      sfSumCash: 'sf-sum-cash', sfSumTotal: 'sf-sum-total', sfMemo: 'sf-memo',
+      sfError: 'sf-error', sfHint: 'sf-hint', sfDelete: 'sf-delete', sfSave: 'sf-save',
+      syncModal: 'sync-modal', syncClose: 'sync-close', syncStatusCard: 'sync-status-card',
+      syncDotBig: 'sync-dot-big', syncStateText: 'sync-state-text', syncStateDetail: 'sync-state-detail',
+      syncRepo: 'sync-repo', syncToken: 'sync-token', syncMsg: 'sync-msg',
+      syncUnlink: 'sync-unlink', syncConnect: 'sync-connect',
+      settingsModal: 'settings-modal', settingsClose: 'settings-close', setFx: 'set-fx', setFxSave: 'set-fx-save',
+      setAccounts: 'set-accounts', setAccountName: 'set-account-name', setAccountAdd: 'set-account-add',
+      setNewPin: 'set-new-pin', setNewPin2: 'set-new-pin2', setPinSave: 'set-pin-save',
+      setRememberNote: 'set-remember-note', setRememberClear: 'set-remember-clear',
+      setExport: 'set-export', setVersion: 'set-version', settingsDone: 'settings-done',
+      accountModal: 'account-modal', accountTitle: 'account-title', accountName: 'account-name',
+      accountError: 'account-error', accountCancel: 'account-cancel', accountSave: 'account-save',
+      confirmModal: 'confirm-modal', confirmTitle: 'confirm-title', confirmMessage: 'confirm-message',
+      confirmCancel: 'confirm-cancel', confirmOk: 'confirm-ok', toast: 'toast'
+    };
+    Object.keys(map).forEach(function (k) { el[k] = $(map[k]); });
+    var missing = Object.keys(map).filter(function (k) { return !el[k]; });
+    if (missing.length && root.console) console.warn('missing elements:', missing.join(', '));
+  }
+
+  function boot() {
+    cacheEls();
+    if (!K.available()) {
+      showLock();
+      showLockError('이 브라우저에서는 암호화를 쓸 수 없어요. 크롬이나 사파리를 최신으로 업데이트해 주세요.');
+      return;
+    }
+    S.init({ onStatus: function () { syncUI(); } });
+    bindForms();
+
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      navigator.serviceWorker.register('sw.js').catch(function () { /* noop */ });
+    }
+
+    var rec = K.loadSession();
+    var remembered = false;
+    if (!rec) { rec = K.loadRemember(); remembered = !!rec; }
+    if (rec) {
+      autoUnlock(rec, remembered).catch(function () {
+        K.clearSession();
+        K.clearRemember();
+        showLock('다시 비밀번호를 넣어 주세요.');
+      });
+    } else {
+      showLock();
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})(typeof globalThis !== 'undefined' ? globalThis : this);
