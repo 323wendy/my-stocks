@@ -1,6 +1,6 @@
 /* 나만의 주식 기록 — 오프라인 캐시
    앱 껍데기만 저장하고, 암호문(data/stocks.enc.json)은 항상 새로 확인합니다. */
-const CACHE = 'stocks-v4';
+const CACHE = 'stocks-v5';
 const SHELL = [
   './',
   './index.html',
@@ -20,7 +20,11 @@ const DATA_FILES = ['/data/stocks.enc.json'];
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => Promise.all(SHELL.map((url) => cache.add(url).catch(() => null))))
+      .then((cache) => Promise.all(SHELL.map((url) =>
+        fetch(new Request(url, { cache: 'reload' }))
+          .then((res) => (res && res.ok ? cache.put(url, res) : null))
+          .catch(() => null)
+      )))
       .then(() => self.skipWaiting())
   );
 });
