@@ -16,6 +16,8 @@
 3. **매매·보유 탭**에서 `+ 매매`로 매수·매도를 남기면 보유 종목과 평균 매수단가가 자동으로 계산됩니다.
 4. **입출금 탭**에서 `+ 입출금`으로 그달 넣은 돈(+), 뺀 돈(−)을 남깁니다.
 5. 폰과 PC를 함께 쓰려면 `☁️` 버튼에서 GitHub 토큰을 한 번 연결합니다.
+6. 탭 위의 **🔄 현재가 새로고침**을 누르면 보유 종목의 최신 시세와 달러 환율을 받아
+   평가금액·평가손익·분야별 비중을 현재가 기준으로 다시 계산합니다(조회 시각이 함께 표시됩니다).
 
 기록은 바뀔 때마다 암호화되어 `data/stocks.enc.json`에 저장되고, 토큰을 연결하면 GitHub에도 바로 올라갑니다.
 
@@ -27,6 +29,7 @@ styles.css               스타일 (모바일 우선)
 core.js                  계산 (보유·평균단가·월별 자본·합계)
 crypto.js                잠금 · PBKDF2/AES-GCM
 sync.js                  GitHub Contents API 통신
+quotes.js                현재가·환율 조회 (네이버·야후 · 공개 CORS 프록시)
 app.js                   화면 조작 · 저장
 sw.js                    오프라인 캐시
 manifest.webmanifest     PWA
@@ -34,6 +37,17 @@ icon.svg, icons/         아이콘
 data/stocks.enc.json     암호화된 기록 (공개되어도 내용은 안 보임)
 scripts/                 데이터 암호화·복호화 도우미 (Python)
 ```
+
+## 현재가 · 환율 조회
+
+- **한국 종목·ETF**: 네이버 금융 시세(한 번에 여러 종목), 빠진 종목은 종목별 조회
+- **미국 종목·ETF**: 야후 파이낸스 차트
+- **환율(USD/KRW)**: open.er-api.com → frankfurter → currency-api 순서로 시도
+- 네이버와 야후는 브라우저에서 바로 부르면 CORS에 막히므로, 키 없이 GET만 열어 주는
+  공개 프록시(`proxy.cors.dev`, `cors.tools`)를 거쳐 부릅니다. 한 곳이 실패하면 다음 곳으로 넘어갑니다.
+- 받아 온 시세는 이 기기의 `localStorage`(`my-stocks:quotes`)에만 저장합니다. 암호문 데이터는 건드리지 않습니다.
+- 시세를 못 받은 종목과 조회 전 상태에서는 매수금액 기준으로 계산하고, 화면에 그 사실을 적습니다.
+- 15분이 지난 시세는 '오래됨'으로 표시합니다.
 
 ## 암호화 방식
 
@@ -110,7 +124,7 @@ rm /workspace/tmp/stocks.json
 ## 배포
 
 GitHub Pages: `main` 브랜치 루트. `.nojekyll` 포함.
-`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(`stocks-v1`)을 올려야
+`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(지금은 `stocks-v11`)을 올려야
 이미 설치된 폰이 새 파일을 받습니다.
 
 ## 알아 둘 점

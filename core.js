@@ -662,12 +662,17 @@
     var value = 0;
     var priced = 0;
     var missing = [];
+    var symCount = 0;
+    var symSeen = {};
+    var symPriced = {};
     list.forEach(function (h) {
       var sym = h.symbol || h.name;
       cost += h.costKRW;
+      if (!symSeen[sym]) { symSeen[sym] = true; symCount += 1; }
       if (quotePrice(quotes, sym)) {
         value += holdingValue(h, quotes, data);
         priced += 1;
+        symPriced[sym] = true;
       } else {
         value += h.costKRW;
         if (missing.indexOf(sym) < 0) missing.push(sym);
@@ -691,6 +696,8 @@
       total: value + cash,
       priced: priced,
       count: list.length,
+      symbols: symCount,
+      pricedSymbols: Object.keys(symPriced).length,
       missing: missing,
       stockPl: stockPl,
       stockPct: cost ? (stockPl / cost) * 100 : null,
