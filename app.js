@@ -542,6 +542,13 @@
     el.viewTrades.hidden = state.view !== 'trades';
     el.viewCash.hidden = state.view !== 'cash';
     el.viewPnl.hidden = state.view !== 'pnl';
+    if (state.view === 'pnl') scrollPnlToEnd();
+  }
+
+  /* 실현손익 막대는 가장 최근 달이 보이도록 오른쪽 끝에서 시작합니다. */
+  function scrollPnlToEnd() {
+    var sc = el.pnlBars ? el.pnlBars.querySelector('.bars-scroll') : null;
+    if (sc && sc.scrollWidth > sc.clientWidth) sc.scrollLeft = sc.scrollWidth;
   }
 
   function renderAccounts() {
@@ -1140,8 +1147,7 @@
     });
     out += '</svg></div>';
     el.pnlBars.innerHTML = out;
-    var sc = el.pnlBars.querySelector('.bars-scroll');
-    if (sc) sc.scrollLeft = sc.scrollWidth;
+    scrollPnlToEnd();
   }
 
   /* ---------------- 매매 모달 ---------------- */
