@@ -114,6 +114,7 @@ def normalize(payload: dict) -> dict:
 
     deleted = payload.get("deleted") if isinstance(payload.get("deleted"), dict) else {}
     realized_meta = payload.get("realizedMeta") if isinstance(payload.get("realizedMeta"), dict) else {}
+    sectors = payload.get("sectors") if isinstance(payload.get("sectors"), dict) else {}
 
     def dict_of(key):
         value = payload.get(key)
@@ -132,6 +133,7 @@ def normalize(payload: dict) -> dict:
         "realizedPnl": sorted(list_of("realizedPnl"), key=lambda r: str(r.get("month", ""))),
         "realizedYears": sorted(list_of("realizedYears"), key=lambda y: str(y.get("year", ""))),
         "realizedMeta": realized_meta,
+        "sectors": sectors,
         "deleted": {
             "trades": dict_of("deleted").get("trades") if isinstance(dict_of("deleted").get("trades"), dict) else {},
             "cashflows": dict_of("deleted").get("cashflows") if isinstance(dict_of("deleted").get("cashflows"), dict) else {},

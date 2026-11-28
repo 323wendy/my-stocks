@@ -1050,6 +1050,102 @@ h1 {
 .bars .bar-hit { fill: transparent; }
 
 /* ============================================================
+   분야별 투자 비중
+   ============================================================ */
+
+.sector-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 2px 0 12px;
+}
+
+.sector-donut-wrap {
+  flex: none;
+  width: 132px;
+  margin: 0 auto;
+}
+.sector-donut { display: block; width: 132px; height: 132px; }
+.sector-donut .donut-top {
+  fill: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.4px;
+  font-family: inherit;
+}
+.sector-donut .donut-bottom {
+  fill: var(--ink-3);
+  font-size: 8.5px;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.sector-legend {
+  flex: 1 1 186px;
+  min-width: 0;
+  display: grid;
+}
+
+.sector-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  column-gap: 7px;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px solid var(--line-soft);
+}
+.sector-row:first-child { border-top: 0; }
+.sector-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  grid-row: 1 / span 2;
+}
+.sector-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -.2px;
+}
+.sector-pct {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.sector-amt {
+  grid-column: 2 / -1;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.holding-tags {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.sector-tag {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sector-tag:active { background: #eef2f7; }
+
+/* ============================================================
    실현손익
    ============================================================ */
 
@@ -1293,6 +1389,7 @@ h1 {
   .tab { font-size: 15px; gap: 5px; letter-spacing: -.3px; }
   .tab-emoji { font-size: 15px; }
   .pnl-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sector-donut-wrap { margin: 0; }
 }
 
 .sheet.full { max-height: 94dvh; }

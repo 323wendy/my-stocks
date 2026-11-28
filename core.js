@@ -11,6 +11,34 @@
   var APP = '나만의 주식 기록';
   var ACCOUNTS = ['메리츠', '키움', '삼성', 'ISA', 'IRP', '연금저축'];
   var ALL = '전체';
+  /* 화면 위 계좌 칩은 일반계좌(증권사 3곳)를 하나로 묶어 보여 줍니다. */
+  var GROUPS = { '일반계좌': ['메리츠', '키움', '삼성'] };
+
+  /* 분야(섹터) — 원그래프가 한눈에 들어오도록 7개로 묶습니다. */
+  var SECTORS = ['지수(S&P·나스닥)', '반도체', '빅테크·개별주', '배당·방어', '코인 관련', '금·원자재', '현금·단기채'];
+  var DEFAULT_SECTORS = {
+    /* 지수 (S&P500 · 나스닥 · 미국 대형) */
+    '360200': '지수(S&P·나스닥)', '133690': '지수(S&P·나스닥)', '367380': '지수(S&P·나스닥)',
+    '426030': '지수(S&P·나스닥)', '418660': '지수(S&P·나스닥)', '315930': '지수(S&P·나스닥)',
+    'TQQQ': '지수(S&P·나스닥)', 'QLD': '지수(S&P·나스닥)', 'UPRO': '지수(S&P·나스닥)', 'SCHG': '지수(S&P·나스닥)',
+    /* 반도체 */
+    'SOXL': '반도체', '0193T0': '반도체', '0195R0': '반도체', '0181B0': '반도체', '395160': '반도체',
+    '488080': '반도체', 'AVGO': '반도체', '005930': '반도체', 'NVDA': '반도체', 'TSM': '반도체', 'ASML': '반도체',
+    /* 빅테크 · 개별주 */
+    'GOOGL': '빅테크·개별주', 'AMZN': '빅테크·개별주', 'MSFT': '빅테크·개별주', 'AAPL': '빅테크·개별주',
+    'META': '빅테크·개별주', 'TSLA': '빅테크·개별주', 'TSLL': '빅테크·개별주', 'APP': '빅테크·개별주',
+    'BRK.B': '빅테크·개별주', '472170': '빅테크·개별주', 'SPCX': '빅테크·개별주',
+    /* 배당 · 방어 */
+    'SCHD': '배당·방어', 'O': '배당·방어', 'JEPQ': '배당·방어', '458730': '배당·방어', '458750': '배당·방어',
+    '489250': '배당·방어', '402970': '배당·방어', '0025N0': '배당·방어', 'USMV': '배당·방어',
+    /* 코인 관련 */
+    'MSTR': '코인 관련', 'BMNR': '코인 관련', 'BMNU': '코인 관련', 'CRCL': '코인 관련', 'CONL': '코인 관련',
+    /* 금 · 원자재 */
+    '411060': '금·원자재', '0072R0': '금·원자재',
+    /* 현금 · 단기채 */
+    'SGOV': '현금·단기채', 'TLT': '현금·단기채', '305080': '현금·단기채'
+  };
+  var ETC_SECTOR = '기타';
   var DEFAULT_FX = 1380;          /* 달러/원 기본 환율 (설정에서 바꿀 수 있어요) */
   var SIDES = { BUY: 'buy', SELL: 'sell' };
   var CASH = { IN: 'deposit', OUT: 'withdraw' };
@@ -142,6 +170,30 @@
   }
 
   /* ---------------- 모양 맞추기 ---------------- */
+
+  /* 고른 칩이 가리키는 계좌 이름들. '전체'는 null(모두). */
+  function accountList(filter) {
+    if (!filter || filter === ALL) return null;
+    if (GROUPS[filter]) return GROUPS[filter].slice();
+    return [filter];
+  }
+
+  function inFilter(name, filter) {
+    var list = accountList(filter);
+    return !list || list.indexOf(name) >= 0;
+  }
+
+  /* 칩 순서: 전체 · 일반계좌 · 묶이지 않은 계좌들 */
+  function accountFilters(accounts) {
+    var out = [ALL];
+    var grouped = GROUPS['일반계좌'];
+    var hasGroup = (accounts || []).some(function (n) { return grouped.indexOf(n) >= 0; });
+    if (hasGroup) out.push('일반계좌');
+    (accounts || []).forEach(function (n) {
+      if (n && grouped.indexOf(n) < 0 && out.indexOf(n) < 0) out.push(n);
+    });
+    return out;
+  }
 
   function normalizeSide(v) {
     var s = str(v).toLowerCase();
@@ -302,6 +354,63 @@
     };
   }
 
+  /* ---------------- 분야(섹터) ---------------- */
+
+  function sectorsOf(data) {
+    return (data && data.sectors) || {};
+  }
+
+  function sectorOf(data, symbol) {
+    var key = str(symbol).toUpperCase();
+    if (!key) return ETC_SECTOR;
+    var own = sectorsOf(data);
+    if (own[key]) return own[key];
+    if (DEFAULT_SECTORS[key]) return DEFAULT_SECTORS[key];
+    return ETC_SECTOR;
+  }
+
+  function normalizeSectors(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).forEach(function (k) {
+      var sym = str(k).toUpperCase();
+      var val = str(raw[k]);
+      if (sym && val) out[sym] = val;
+    });
+    return out;
+  }
+
+  /* 분야별 매수금액 + 예수금 비중 */
+  function sectorBreakdown(data, account) {
+    var map = {};
+    function bucket(name) {
+      if (!map[name]) map[name] = { sector: name, amount: 0, symbols: [] };
+      return map[name];
+    }
+    holdings(data, account).forEach(function (h) {
+      var sym = h.symbol || h.name;
+      var b = bucket(sectorOf(data, sym));
+      b.amount += h.costKRW;
+      if (b.symbols.indexOf(sym) < 0) b.symbols.push(sym);
+    });
+    var snaps = (data && data.snapshots) || [];
+    var cash = 0;
+    if (snaps.length) {
+      var totals = snapshotTotals(snaps[snaps.length - 1], account);
+      if (totals) cash = totals.cash || 0;
+    }
+    if (cash > 0) bucket('현금·단기채').amount += cash;
+
+    var list = Object.keys(map).map(function (k) { return map[k]; });
+    var total = list.reduce(function (s, x) { return s + x.amount; }, 0);
+    list.forEach(function (x) {
+      x.pct = total ? (x.amount / total) * 100 : 0;
+      x.count = x.symbols.length;
+    });
+    list.sort(function (a, b) { return b.amount - a.amount; });
+    return { list: list, total: total, cash: cash, cost: total - cash };
+  }
+
   function emptyData() {
     return {
       app: APP,
@@ -315,6 +424,7 @@
       realizedPnl: [],
       realizedYears: [],
       realizedMeta: normalizePnlMeta(null),
+      sectors: {},
       deleted: { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
     };
   }
@@ -417,6 +527,7 @@
       realizedPnl: realizedPnl,
       realizedYears: realizedYears,
       realizedMeta: normalizePnlMeta(raw.realizedMeta),
+      sectors: normalizeSectors(raw.sectors),
       deleted: normalizeDeleted(raw.deleted)
     };
   }
@@ -439,7 +550,7 @@
 
   function tradesOf(data, account) {
     var list = (data && data.trades) || [];
-    if (account && account !== ALL) list = list.filter(function (t) { return t.account === account; });
+    if (account && account !== ALL) list = list.filter(function (t) { return inFilter(t.account, account); });
     return list.slice().sort(function (a, b) {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       var ta = timeOf(a), tb = timeOf(b);
@@ -529,7 +640,7 @@
 
   function cashflowsOf(data, account) {
     var list = (data && data.cashflows) || [];
-    if (account && account !== ALL) list = list.filter(function (c) { return c.account === account; });
+    if (account && account !== ALL) list = list.filter(function (c) { return inFilter(c.account, account); });
     return list.slice().sort(function (a, b) {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       var ta = timeOf(a), tb = timeOf(b);
@@ -546,7 +657,7 @@
     var list = (data && data.cashflows) || [];
     var sum = 0;
     list.forEach(function (c) {
-      if (opts.account && opts.account !== ALL && c.account !== opts.account) return;
+      if (opts.account && opts.account !== ALL && !inFilter(c.account, opts.account)) return;
       if (through && c.date > through) return;
       sum += c.type === CASH.OUT ? -c.amount : c.amount;
     });
@@ -556,7 +667,7 @@
   function monthlyCashflow(data, account) {
     var map = {};
     ((data && data.cashflows) || []).forEach(function (c) {
-      if (account && account !== ALL && c.account !== account) return;
+      if (account && account !== ALL && !inFilter(c.account, account)) return;
       var m = c.date.slice(0, 7);
       if (!map[m]) map[m] = { month: m, deposit: 0, withdraw: 0, net: 0 };
       if (c.type === CASH.OUT) { map[m].withdraw += c.amount; map[m].net -= c.amount; }
@@ -578,9 +689,19 @@
     if (!snap) return null;
     if (account && account !== ALL) {
       if (snap.mode !== 'accounts') return null;
-      var a = snap.accounts[account];
-      if (!a) return { value: 0, cash: 0, total: 0 };
-      return { value: a.value || 0, cash: a.cash || 0, total: (a.value || 0) + (a.cash || 0) };
+      var list = accountList(account);
+      var value = 0;
+      var cash = 0;
+      var found = false;
+      list.forEach(function (name) {
+        var a = snap.accounts[name];
+        if (!a) return;
+        found = true;
+        value += a.value || 0;
+        cash += a.cash || 0;
+      });
+      if (!found) return { value: 0, cash: 0, total: 0 };
+      return { value: value, cash: cash, total: value + cash };
     }
     return { value: (snap.total || 0) - (snap.cash || 0), cash: snap.cash || 0, total: snap.total || 0 };
   }
@@ -621,7 +742,7 @@
     var after = 0;
     if (last) {
       ((data && data.cashflows) || []).forEach(function (c) {
-        if (account && account !== ALL && c.account !== account) return;
+        if (account && account !== ALL && !inFilter(c.account, account)) return;
         if (c.date.slice(0, 7) > last.month) after += c.type === CASH.OUT ? -c.amount : c.amount;
       });
     }
@@ -787,6 +908,12 @@
     out.realizedYears = mergeList('realizedYears', function (y) { return String(y.year); })
       .sort(function (a, b) { return a.year < b.year ? -1 : 1; });
     out.realizedMeta = mergePnlMeta(x.realizedMeta, y.realizedMeta);
+    out.sectors = (function () {
+      var map = {};
+      Object.keys(y.sectors || {}).forEach(function (k) { map[k] = y.sectors[k]; });
+      Object.keys(x.sectors || {}).forEach(function (k) { map[k] = x.sectors[k]; });
+      return map;
+    })();
 
     out.updatedAt = new Date().toISOString();
     return out;
@@ -806,6 +933,7 @@
       realizedPnl: d.realizedPnl.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
       realizedYears: d.realizedYears.slice().sort(function (a, b) { return a.year < b.year ? -1 : 1; }),
       realizedMeta: d.realizedMeta,
+      sectors: d.sectors,
       deleted: d.deleted
     };
   }
@@ -906,6 +1034,15 @@
     APP: APP,
     ACCOUNTS: ACCOUNTS,
     ALL: ALL,
+    GROUPS: GROUPS,
+    SECTORS: SECTORS,
+    ETC_SECTOR: ETC_SECTOR,
+    sectorOf: sectorOf,
+    sectorBreakdown: sectorBreakdown,
+    normalizeSectors: normalizeSectors,
+    accountList: accountList,
+    inFilter: inFilter,
+    accountFilters: accountFilters,
     DEFAULT_FX: DEFAULT_FX,
     SIDES: SIDES,
     CASH: CASH,

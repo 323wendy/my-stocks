@@ -33,6 +33,7 @@
     pnlEditId: null,
     pnlTaxYear: '',
     pnlOpen: {},
+    sectorSym: '',
     confirmResolve: null,
     connecting: false
   };
@@ -506,7 +507,7 @@
         state.series.deposits = d.series.deposits !== false;
       }
     } catch (e) { /* noop */ }
-    if (state.account !== C.ALL && state.data && state.data.accounts.indexOf(state.account) < 0) state.account = C.ALL;
+    if (state.account !== C.ALL && state.data && C.accountFilters(state.data.accounts).indexOf(state.account) < 0) state.account = C.ALL;
   }
 
   function saveUI() {
@@ -552,11 +553,12 @@
   }
 
   function renderAccounts() {
-    var accounts = state.data.accounts;
-    var html = '<button type="button" class="chip' + (state.account === C.ALL ? ' is-on' : '') + '" data-i="-1">전체</button>';
-    accounts.forEach(function (name, i) {
-      html += '<button type="button" class="chip' + (state.account === name ? ' is-on' : '') + '" data-i="' + i + '">'
-        + tintDot(name) + esc(name) + '</button>';
+    var filters = C.accountFilters(state.data.accounts);
+    var html = '';
+    filters.forEach(function (name, i) {
+      var on = state.account === name ? ' is-on' : '';
+      var dot = name === C.ALL ? '' : tintDot(name);
+      html += '<button type="button" class="chip' + on + '" data-f="' + i + '">' + dot + esc(name) + '</button>';
     });
     html += '<button type="button" class="chip chip-add" data-add="1">+ 계좌</button>';
     el.accountChips.innerHTML = html;
@@ -575,8 +577,7 @@
   /* ---------------- 자산 탭 ---------------- */
 
   function renderAssets() {
-    var s = C.summary(state.data, state.account);
-    var who = state.account === C.ALL ? '전체' : state.account;
+    var s = C.summary(state.data, state.account);    var who = state.account === C.ALL ? '전체' : state.account;
 
     if (s.total === null) {
       el.heroTotal.textContent = '아직 없음';
@@ -607,7 +608,95 @@
     }
 
     renderChart();
+    renderSectors();
     renderSnapTable();
+  }
+
+  /* ---------------- 분야별 투자 비중 ---------------- */
+
+  var SECTOR_COLORS = {
+    '지수(S&P·나스닥)': '#8fb8e8',
+    '반도체': '#8ec6a9',
+    '빅테크·개별주': '#f2c48d',
+    '배당·방어': '#b9a7e8',
+    '코인 관련': '#f0a3a0',
+    '금·원자재': '#e8d07a',
+    '현금·단기채': '#c8d1dd',
+    '기타': '#aab4c0'
+  };
+
+  function sectorColor(name) { return SECTOR_COLORS[name] || '#aab4c0'; }
+
+  function renderSectors() {
+    var b = C.sectorBreakdown(state.data, state.account);
+    if (!b.list.length) {
+      el.sectorSub.textContent = '';
+      el.sectorChart.innerHTML = '<p class="empty-mini"><b>아직 보유 종목이 없어요</b>매매를 남기면 분야별 비중이 그려져요.</p>';
+      return;
+    }
+
+    var label = '매수금액 ' + C.fmtCompactWon(b.cost);
+    if (b.cash > 0) label += ' + 예수금 ' + C.fmtCompactWon(b.cash);
+    el.sectorSub.textContent = label + ' 기준 · 종목 분야는 매매·보유 탭에서 바꿀 수 있어요';
+
+    var R = 52;
+    var len = 2 * Math.PI * R;
+    var start = 0;
+    var segs = '';
+    b.list.forEach(function (x) {
+      var arc = (x.pct / 100) * len;
+      if (arc <= 0.2) return;
+      var gap = b.list.length > 1 ? 1.4 : 0;
+      var shown = Math.max(0.8, arc - gap);
+      segs += '<circle cx="64" cy="64" r="' + R + '" fill="none" stroke="' + sectorColor(x.sector)
+        + '" stroke-width="20" stroke-dasharray="' + shown.toFixed(2) + ' ' + (len - shown).toFixed(2)
+        + '" stroke-dashoffset="' + (-start).toFixed(2) + '"><title>' + esc(x.sector) + ' ' + x.pct.toFixed(1) + '% · ' + C.fmtWon(x.amount) + '</title></circle>';
+      start += arc;
+    });
+
+    var donut = '<svg class="sector-donut" viewBox="0 0 128 128" role="img" aria-label="분야별 투자 비중 원그래프">'
+      + '<g transform="rotate(-90 64 64)">' + segs + '</g>'
+      + '<text class="donut-top" x="64" y="62" text-anchor="middle">' + C.fmtCompact(b.total) + '</text>'
+      + '<text class="donut-bottom" x="64" y="80" text-anchor="middle">나누어 담은 금액</text>'
+      + '</svg>';
+
+    var legend = b.list.map(function (x) {
+      return '<div class="sector-row">'
+        + '<i class="sector-dot" style="background:' + sectorColor(x.sector) + '" aria-hidden="true"></i>'
+        + '<span class="sector-name">' + esc(x.sector) + '</span>'
+        + '<b class="sector-pct">' + x.pct.toFixed(1) + '%</b>'
+        + '<span class="sector-amt">' + C.fmtCompactWon(x.amount) + (x.count ? ' · ' + x.count + '종목' : '') + '</span>'
+        + '</div>';
+    }).join('');
+
+    el.sectorChart.innerHTML = '<div class="sector-donut-wrap">' + donut + '</div>'
+      + '<div class="sector-legend">' + legend + '</div>';
+  }
+
+  function openSector(symbol) {
+    state.sectorSym = symbol;
+    var current = C.sectorOf(state.data, symbol);
+    el.sectorNote.textContent = symbol + ' 종목을 어느 분야로 볼까요?';
+    var opts = C.SECTORS.slice();
+    if (current && opts.indexOf(current) < 0) opts.push(current);
+    el.sectorSelect.innerHTML = opts.map(function (s) {
+      return '<option value="' + esc(s) + '"' + (s === current ? ' selected' : '') + '>' + esc(s) + '</option>';
+    }).join('');
+    el.sectorError.hidden = true;
+    openModal(el.sectorModal, '#sector-select');
+  }
+
+  function saveSector() {
+    var sym = state.sectorSym;
+    if (!sym) return;
+    var val = el.sectorSelect.value;
+    if (!val) { el.sectorError.textContent = '분야를 골라 주세요.'; el.sectorError.hidden = false; return; }
+    if (!state.data.sectors) state.data.sectors = {};
+    state.data.sectors[String(sym).toUpperCase()] = val;
+    state.sectorSym = '';
+    commit();
+    closeModal(el.sectorModal);
+    toast(sym + ' 분야를 ' + val + '로 바꿨어요.');
   }
 
   function hasTotalOnlySnapshots() {
@@ -849,7 +938,11 @@
         + '<div class="holding-top">'
         + '<div class="holding-name"><div class="holding-symbol">' + esc(title)
         + '<span class="cur">' + h.currency + '</span></div>' + full + '</div>'
+        + '<div class="holding-tags">'
         + '<span class="account-tag">' + tintDot(h.account) + esc(h.account) + '</span>'
+        + '<button type="button" class="sector-tag" data-sector-sym="' + esc(title) + '" title="분야 바꾸기">'
+        + esc(C.sectorOf(state.data, title)) + '</button>'
+        + '</div>'
         + '</div>'
         + '<div class="holding-grid">'
         + '<div><span>수량</span><b>' + C.fmtQty(h.qty) + '</b></div>'
@@ -1011,6 +1104,24 @@
   function tone(v) { return v > 0 ? 'up' : (v < 0 ? 'down' : ''); }
 
   function renderPnl() {
+    var scope = state.account;
+    var scopeOk = !scope || scope === C.ALL || scope === '일반계좌';
+    if (!scopeOk) {
+      el.pnlTotal.textContent = '—';
+      el.pnlTotal.className = 'hero-value empty';
+      el.pnlAsOf.textContent = scope;
+      el.pnlYearLabel.textContent = '실수입';
+      el.pnlYearNet.textContent = '—';
+      el.pnlYearNet.className = '';
+      el.pnlTaxSum.textContent = '—';
+      el.pnlNote.textContent = '실현손익은 일반계좌(메리츠·키움·삼성)에서 낸 손익이에요. 위에서 ‘일반계좌’를 누르면 모아 볼 수 있어요.';
+      el.pnlCards.innerHTML = '<p class="empty-mini">일반계좌에서 보여 줘요.</p>';
+      el.pnlBars.innerHTML = '<p class="empty-mini">일반계좌에서 보여 줘요.</p>';
+      el.pnlTable.innerHTML = '<p class="empty-mini">일반계좌에서 보여 줘요.</p>';
+      el.pnlSub.textContent = '';
+      return;
+    }
+
     var meta = state.data.realizedMeta || {};
     var rows = C.pnlRows(state.data);
     var years = C.pnlSummary(state.data);
@@ -1842,8 +1953,9 @@
       var b = e.target.closest('.chip');
       if (!b) return;
       if (b.getAttribute('data-add')) { openAccountModal(); return; }
-      var i = Number(b.getAttribute('data-i'));
-      state.account = i < 0 ? C.ALL : state.data.accounts[i];
+      var i = Number(b.getAttribute('data-f'));
+      var filters = C.accountFilters(state.data.accounts);
+      state.account = filters[i] || C.ALL;
       saveUI();
       render();
     });
@@ -1885,6 +1997,15 @@
     });
 
     el.btnSnapshot.addEventListener('click', function () { openSnapshot(); });
+
+    el.holdings.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sector-sym]');
+      if (!b) return;
+      openSector(b.getAttribute('data-sector-sym'));
+    });
+    el.sectorCancel.addEventListener('click', function () { closeModal(el.sectorModal); });
+    el.sectorModal.addEventListener('click', function (e) { if (e.target === el.sectorModal) closeModal(el.sectorModal); });
+    el.sectorSave.addEventListener('click', saveSector);
     el.btnTrade.addEventListener('click', function () { openTrade(); });
     el.btnCash.addEventListener('click', function () { openCash(); });
 
@@ -2124,6 +2245,9 @@
       legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
       snapSub: 'snap-sub', btnSnapshot: 'btn-snapshot', snapTable: 'snap-table',
       holdCount: 'hold-count', holdCost: 'hold-cost', holdings: 'holdings',
+      sectorSub: 'sector-sub', sectorChart: 'sector-chart',
+      sectorModal: 'sector-modal', sectorNote: 'sector-note', sectorSelect: 'sector-select',
+      sectorError: 'sector-error', sectorCancel: 'sector-cancel', sectorSave: 'sector-save',
       tradeSub: 'trade-sub', btnTrade: 'btn-trade', tradeList: 'trade-list',
       cashMonth: 'cash-month', cashTotal: 'cash-total', btnCash: 'btn-cash',
       cashBars: 'cash-bars', cashSub: 'cash-sub', cashList: 'cash-list',

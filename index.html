@@ -133,6 +133,16 @@
       <div class="card">
         <div class="card-head">
           <div>
+            <h2>분야별 투자 비중</h2>
+            <p class="card-sub" id="sector-sub">매수금액과 예수금 기준</p>
+          </div>
+        </div>
+        <div class="sector-wrap" id="sector-chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
             <h2>월별 자본 변화</h2>
             <p class="card-sub">총자본과 누적 순입금을 겹쳐 봐요</p>
           </div>
@@ -616,6 +626,20 @@
     <div class="dialog-actions">
       <button type="button" class="btn-soft" id="pyt-cancel">취소</button>
       <button type="button" class="btn-primary" id="pyt-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 분야 바꾸기 ===================== -->
+<div class="modal center" id="sector-modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sector-title">
+    <h2 id="sector-title">분야 바꾸기</h2>
+    <p class="dialog-note" id="sector-note">종목의 분야를 고르면 원그래프에 바로 반영돼요.</p>
+    <select class="input" id="sector-select" aria-label="분야 선택"></select>
+    <p class="form-error" id="sector-error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn-soft" id="sector-cancel">취소</button>
+      <button type="button" class="btn-primary" id="sector-save">저장</button>
     </div>
   </div>
 </div>
