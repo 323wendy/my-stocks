@@ -124,7 +124,7 @@ rm /workspace/tmp/stocks.json
 ## 배포
 
 GitHub Pages: `main` 브랜치 루트. `.nojekyll` 포함.
-`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(지금은 `stocks-v12`)을 올려야
+`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(지금은 `stocks-v13`)을 올려야
 이미 설치된 폰이 새 파일을 받습니다.
 
 ## 알아 둘 점

@@ -812,7 +812,7 @@ h1 {
 
 .stat-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -846,12 +846,15 @@ h1 {
 
 .holding-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding-bottom: 12px;
 }
 
 .holding {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 9px;
   padding: 13px 13px 12px;
   border: 1px solid var(--line);
@@ -864,6 +867,7 @@ h1 {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .holding-name { min-width: 0; }
@@ -910,7 +914,7 @@ h1 {
 
 .holding-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   padding-top: 9px;
   border-top: 1px solid var(--line-soft);
