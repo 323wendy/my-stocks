@@ -401,6 +401,68 @@ h1 {
 }
 .tab-emoji { font-size: 14px; }
 
+/* ---------------- 현재가 새로고침 ---------------- */
+
+.quote-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 9px 11px 9px 13px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.quote-text { min-width: 0; flex: 1 1 auto; }
+.quote-text b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -.25px;
+  color: var(--ink-2);
+}
+.quote-text b.is-live { color: var(--mint-ink); }
+.quote-text b.is-stale { color: var(--down); }
+.quote-text span {
+  margin-top: 1px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  line-height: 1.35;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.btn-quote {
+  flex: none;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--navy);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -.25px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: transform .12s ease, opacity .15s ease, background .15s ease;
+}
+.btn-quote:active { transform: scale(.97); }
+.btn-quote[disabled] { opacity: .65; }
+.btn-quote .q-ico { font-size: 13px; line-height: 1; display: inline-block; }
+.btn-quote.is-busy .q-ico { animation: q-spin 1.1s linear infinite; }
+
+@keyframes q-spin { to { transform: rotate(360deg); } }
+
+
 .app-main { padding: 14px 16px 0; }
 
 .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; animation: fade-in .22s ease; }
@@ -869,6 +931,32 @@ h1 {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 현재가가 붙은 두 번째 줄 */
+.holding-grid.is-live {
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+.holding-grid .chg {
+  display: block;
+  margin-top: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.holding-grid .chg.up { color: var(--up); }
+.holding-grid .chg.down { color: var(--down); }
+.holding-grid b.muted { color: var(--ink-3); font-weight: 600; }
+.holding-grid b.up { color: var(--up); }
+.holding-grid b.down { color: var(--down); }
+
+.stat b small {
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-left: 2px;
+  opacity: .8;
 }
 
 .tint-dot.account, .account-tag .tint-dot {

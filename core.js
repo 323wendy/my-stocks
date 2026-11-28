@@ -380,8 +380,10 @@
     return out;
   }
 
-  /* 분야별 매수금액 + 예수금 비중 */
-  function sectorBreakdown(data, account) {
+  /* 분야별 금액 + 예수금 비중
+     opts.amountOf(h)를 주면 그 금액(예: 현재가 평가금액)으로 셉니다. */
+  function sectorBreakdown(data, account, opts) {
+    opts = opts || {};
     var map = {};
     function bucket(name) {
       if (!map[name]) map[name] = { sector: name, amount: 0, symbols: [] };
@@ -390,7 +392,7 @@
     holdings(data, account).forEach(function (h) {
       var sym = h.symbol || h.name;
       var b = bucket(sectorOf(data, sym));
-      b.amount += h.costKRW;
+      b.amount += typeof opts.amountOf === 'function' ? (Number(opts.amountOf(h)) || 0) : h.costKRW;
       if (b.symbols.indexOf(sym) < 0) b.symbols.push(sym);
     });
     var snaps = (data && data.snapshots) || [];
@@ -623,6 +625,79 @@
 
   function holdingsCost(data, account) {
     return holdings(data, account).reduce(function (sum, h) { return sum + h.costKRW; }, 0);
+  }
+
+  /* ---------------- 현재가 시세 반영 ---------------- */
+
+  /* quotes: { fx, prices: { SYM: { p, cur, prev, pct } }, fetchedAt } */
+  function quoteKey(sym) { return str(sym).trim().toUpperCase(); }
+
+  function quotePrice(quotes, symbol) {
+    if (!quotes || !quotes.prices) return null;
+    var q = quotes.prices[quoteKey(symbol)];
+    if (!q) return null;
+    var p = Number(q.p);
+    return p > 0 ? q : null;
+  }
+
+  /* 달러/원: 실시간 환율 → 설정값 → 기본값 */
+  function quoteFx(data, quotes) {
+    if (quotes && Number(quotes.fx) > 0) return Number(quotes.fx);
+    var set = data && data.settings ? Number(data.settings.usdRate) : 0;
+    return set > 0 ? set : DEFAULT_FX;
+  }
+
+  /* 보유 한 줄의 현재가 평가금액(원). 시세가 없으면 매수금액. */
+  function holdingValue(h, quotes, data) {
+    var q = quotePrice(quotes, h.symbol || h.name);
+    if (!q) return h.costKRW;
+    var fx = h.currency === 'USD' ? quoteFx(data, quotes) : 1;
+    return h.qty * Number(q.p) * fx;
+  }
+
+  /* 현재가 기준 평가: 보유 종목 평가금액 + 최근 스냅샷 예수금 */
+  function valuate(data, account, quotes) {
+    var list = holdings(data, account);
+    var cost = 0;
+    var value = 0;
+    var priced = 0;
+    var missing = [];
+    list.forEach(function (h) {
+      var sym = h.symbol || h.name;
+      cost += h.costKRW;
+      if (quotePrice(quotes, sym)) {
+        value += holdingValue(h, quotes, data);
+        priced += 1;
+      } else {
+        value += h.costKRW;
+        if (missing.indexOf(sym) < 0) missing.push(sym);
+      }
+    });
+    var cash = 0;
+    var month = '';
+    var snaps = (data && data.snapshots) || [];
+    if (snaps.length) {
+      var last = snaps[snaps.length - 1];
+      month = last.month;
+      var totals = snapshotTotals(last, account);
+      if (totals) cash = totals.cash || 0;
+    }
+    var stockPl = value - cost;
+    return {
+      list: list,
+      cost: cost,
+      value: value,
+      cash: cash,
+      total: value + cash,
+      priced: priced,
+      count: list.length,
+      missing: missing,
+      stockPl: stockPl,
+      stockPct: cost ? (stockPl / cost) * 100 : null,
+      fx: quoteFx(data, quotes),
+      month: month,
+      asOf: quotes ? quotes.fetchedAt : ''
+    };
   }
 
   /* 매도 가능 수량(같은 계좌·통화·종목) */
@@ -1073,6 +1148,10 @@
     tradesOf: tradesOf,
     holdings: holdings,
     holdingsCost: holdingsCost,
+    quotePrice: quotePrice,
+    quoteFx: quoteFx,
+    holdingValue: holdingValue,
+    valuate: valuate,
     heldQty: heldQty,
     cashflowsOf: cashflowsOf,
     netDeposits: netDeposits,

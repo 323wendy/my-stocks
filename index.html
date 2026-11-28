@@ -105,6 +105,17 @@
         <span class="tab-emoji" aria-hidden="true">📈</span><span class="tab-text">실현손익</span>
       </button>
     </nav>
+
+    <div class="quote-bar" id="quote-bar">
+      <div class="quote-text">
+        <b id="quote-state">매수금액 기준</b>
+        <span id="quote-detail">현재가를 불러오면 평가금액이 최신 시세로 바뀌어요</span>
+      </div>
+      <button type="button" class="btn-quote" id="btn-quote">
+        <span class="q-ico" id="quote-ico" aria-hidden="true">🔄</span>
+        <span id="quote-btn-text">현재가 새로고침</span>
+      </button>
+    </div>
   </header>
 
   <main class="app-main">
@@ -186,11 +197,19 @@
           <span>총 매수금액</span>
           <b id="hold-cost">0원</b>
         </div>
+        <div class="stat" id="hold-eval-stat" hidden>
+          <span>총 평가금액</span>
+          <b id="hold-eval">—</b>
+        </div>
+        <div class="stat" id="hold-pl-stat" hidden>
+          <span>평가손익</span>
+          <b id="hold-pl">—</b>
+        </div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div><h2>보유 종목</h2><p class="card-sub">평균 매수단가와 매수금액(원)</p></div>
+          <div><h2>보유 종목</h2><p class="card-sub" id="hold-sub">평균 매수단가와 매수금액(원)</p></div>
         </div>
         <div class="holding-list" id="holdings"></div>
       </div>
@@ -675,6 +694,7 @@
 <script src="core.js"></script>
 <script src="crypto.js"></script>
 <script src="sync.js"></script>
+<script src="quotes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

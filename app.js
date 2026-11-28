@@ -7,6 +7,7 @@
   var C = root.StocksCore;
   var K = root.StocksCrypto;
   var S = root.StocksSync;
+  var Q = root.StocksQuotes;
 
   var UI_KEY = 'my-stocks:ui';
 
@@ -35,7 +36,12 @@
     pnlOpen: {},
     sectorSym: '',
     confirmResolve: null,
-    connecting: false
+    connecting: false,
+    quotes: null,
+    quoteBusy: false,
+    quoteDone: 0,
+    quoteTotal: 0,
+    quoteError: ''
   };
 
   var form = {
@@ -524,6 +530,7 @@
     if (!state.data) return;
     renderAccounts();
     renderTabs();
+    renderQuoteBar();
     renderHeaderSummary();
     renderAssets();
     renderHoldings();
@@ -552,6 +559,104 @@
     if (sc && sc.scrollWidth > sc.clientWidth) sc.scrollLeft = sc.scrollWidth;
   }
 
+  /* ---------------- 현재가 새로고침 ---------------- */
+
+  function quoteTargets() {
+    var seen = {};
+    var out = [];
+    C.holdings(state.data, C.ALL).forEach(function (h) {
+      var sym = h.symbol || h.name;
+      var key = Q.symKey(sym);
+      if (!key || seen[key]) return;
+      seen[key] = true;
+      out.push({ symbol: sym, currency: h.currency });
+    });
+    return out;
+  }
+
+  function renderQuoteBar() {
+    if (!el.quoteBar) return;
+    var busy = state.quoteBusy;
+    var q = liveQuotes();
+    el.btnQuote.disabled = busy;
+    el.btnQuote.classList.toggle('is-busy', busy);
+    el.quoteBtnText.textContent = busy ? '불러오는 중' : '현재가 새로고침';
+
+    if (busy) {
+      el.quoteState.textContent = '시세를 불러오는 중';
+      el.quoteState.className = '';
+      var done = state.quoteTotal ? ' (' + Math.min(state.quoteDone, state.quoteTotal) + '/' + state.quoteTotal + ')' : '';
+      el.quoteDetail.textContent = '네이버·야후에서 최신 시세와 환율을 받아오고 있어요' + done;
+      return;
+    }
+
+    if (!q) {
+      el.quoteState.textContent = '매수금액 기준';
+      el.quoteState.className = '';
+      el.quoteDetail.textContent = state.quoteError || '🔄를 누르면 최신 시세·환율로 평가금액을 다시 계산해요';
+      return;
+    }
+
+    var fresh = Q.isFresh(q);
+    el.quoteState.textContent = fresh ? '현재가 기준' : '현재가 기준 · 오래됨';
+    el.quoteState.className = fresh ? 'is-live' : 'is-stale';
+    var bits = [stampText(q.fetchedAt) + ' 조회'];
+    if (q.fx) bits.push('1달러 ' + C.fmtRate(q.fx) + '원');
+    var total = q.requested || (Q.count(q) + ((q.missing && q.missing.length) || 0));
+    bits.push(Q.count(q) + '/' + total + '종목 반영');
+    var text = bits.join(' · ');
+    if (q.missing && q.missing.length) {
+      text += ' · ' + q.missing.slice(0, 2).join(', ') + (q.missing.length > 2 ? ' 외' : '') + '는 매수금액 기준';
+    }
+    if (state.quoteError) text += ' · ' + state.quoteError;
+    el.quoteDetail.textContent = text;
+  }
+
+  async function refreshQuotes(manual) {
+    if (!state.data || state.quoteBusy) return;
+    var targets = quoteTargets();
+    if (!targets.length) {
+      if (manual) toast('아직 보유 종목이 없어요. 매매를 먼저 남겨 주세요.');
+      return;
+    }
+    if (typeof root.fetch !== 'function') {
+      if (manual) toast('이 브라우저에서는 시세를 불러올 수 없어요.');
+      return;
+    }
+
+    state.quoteBusy = true;
+    state.quoteError = '';
+    state.quoteDone = 0;
+    state.quoteTotal = targets.length;
+    renderQuoteBar();
+
+    try {
+      var q = await Q.refresh(targets, {
+        onProgress: function (done, total) {
+          state.quoteDone = done;
+          state.quoteTotal = total;
+          renderQuoteBar();
+        }
+      });
+      state.quotes = q;
+      var n = Q.count(q);
+      if (!n) {
+        state.quoteError = '지금은 시세를 못 받았어요. 잠시 뒤 다시 눌러 주세요.';
+        if (manual) toast('시세를 못 불러왔어요. 잠시 뒤 다시 눌러 주세요.');
+      } else if (manual) {
+        var msg = n + '종목 현재가를 불러왔어요.';
+        if (q.missing && q.missing.length) msg += ' ' + q.missing.length + '종목은 매수금액 기준이에요.';
+        toast(msg);
+      }
+    } catch (e) {
+      state.quoteError = '지금은 시세를 못 받았어요. 잠시 뒤 다시 눌러 주세요.';
+      if (manual) toast('시세를 못 불러왔어요. 잠시 뒤 다시 눌러 주세요.');
+    } finally {
+      state.quoteBusy = false;
+      render();
+    }
+  }
+
   function renderAccounts() {
     var filters = C.accountFilters(state.data.accounts);
     var html = '';
@@ -576,8 +681,33 @@
 
   /* ---------------- 자산 탭 ---------------- */
 
+  /* 이 기기에 저장된 시세가 있고 한 종목이라도 값이 있으면 '현재가 기준' */
+  function liveQuotes() {
+    var q = state.quotes;
+    return (q && Q.count(q)) ? q : null;
+  }
+
+  /* 11/28 13:48 */
+  function stampText(iso) {
+    var d = new Date(iso);
+    if (!iso || !isFinite(d.getTime())) return '';
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
   function renderAssets() {
-    var s = C.summary(state.data, state.account);    var who = state.account === C.ALL ? '전체' : state.account;
+    var q = liveQuotes();
+    if (q) renderHeroLive(q);
+    else renderHeroSnapshot();
+
+    renderChart();
+    renderSectors();
+    renderSnapTable();
+  }
+
+  /* 스냅샷(월별 기록) 기준 카드 */
+  function renderHeroSnapshot() {
+    var s = C.summary(state.data, state.account);
 
     if (s.total === null) {
       el.heroTotal.textContent = '아직 없음';
@@ -606,10 +736,34 @@
       if (state.account !== C.ALL && hasTotalOnlySnapshots()) notes.push('총액만 적은 달은 계좌별 그래프에서 빠져요.');
       el.heroNote.textContent = notes.join(' ');
     }
+  }
 
-    renderChart();
-    renderSectors();
-    renderSnapTable();
+  /* 현재가 · 실시간 환율 기준 카드 */
+  function renderHeroLive(q) {
+    var v = C.valuate(state.data, state.account, q);
+    var s = C.summary(state.data, state.account);
+
+    el.heroTotal.textContent = C.fmtWon(v.total);
+    el.heroTotal.className = 'hero-value';
+    el.heroAsOf.textContent = stampText(q.fetchedAt) + ' 현재가 기준';
+    el.heroDeposit.textContent = C.fmtCompactWon(s.cumulative);
+
+    var pl = v.total - s.cumulative;
+    el.heroPl.textContent = C.fmtSigned(pl, C.fmtCompactWon);
+    el.heroPl.className = pl > 0 ? 'up' : (pl < 0 ? 'down' : '');
+
+    var enoughDeposits = s.cumulative > 0 && s.cumulative >= v.total * 0.1;
+    var pct = (enoughDeposits && s.cumulative) ? (pl / Math.abs(s.cumulative)) * 100 : null;
+    el.heroPct.textContent = pct === null ? '—' : C.fmtPct(pct);
+    el.heroPct.className = pct === null ? '' : (pct > 0 ? 'up' : (pct < 0 ? 'down' : ''));
+
+    var notes = ['환율 1달러 ' + C.fmtRate(v.fx) + '원 적용 · 보유 ' + v.count + '종목 중 ' + v.priced + '종목 현재가 반영'];
+    if (v.missing.length) {
+      notes.push(v.missing.length + '종목(' + v.missing.slice(0, 3).join(', ') + (v.missing.length > 3 ? ' 외' : '') + ')은 매수금액으로 계산했어요.');
+    }
+    if (v.month) notes.push('예수금은 ' + C.monthLabelKo(v.month) + ' 스냅샷 기준이에요.');
+    if (v.count && v.priced) notes.push('보유 종목 평가손익 ' + C.fmtSigned(v.stockPl, C.fmtCompactWon) + ' (' + C.fmtPct(v.stockPct) + ').');
+    el.heroNote.textContent = notes.join(' ');
   }
 
   /* ---------------- 분야별 투자 비중 ---------------- */
@@ -628,16 +782,25 @@
   function sectorColor(name) { return SECTOR_COLORS[name] || '#aab4c0'; }
 
   function renderSectors() {
-    var b = C.sectorBreakdown(state.data, state.account);
+    var q = liveQuotes();
+    var b = q
+      ? C.sectorBreakdown(state.data, state.account, { amountOf: function (h) { return C.holdingValue(h, q, state.data); } })
+      : C.sectorBreakdown(state.data, state.account);
     if (!b.list.length) {
       el.sectorSub.textContent = '';
       el.sectorChart.innerHTML = '<p class="empty-mini"><b>아직 보유 종목이 없어요</b>매매를 남기면 분야별 비중이 그려져요.</p>';
       return;
     }
 
-    var label = '매수금액 ' + C.fmtCompactWon(b.cost);
+    var label = (q ? '현재가 평가금액 ' : '매수금액 ') + C.fmtCompactWon(b.cost);
     if (b.cash > 0) label += ' + 예수금 ' + C.fmtCompactWon(b.cash);
-    el.sectorSub.textContent = label + ' 기준 · 종목 분야는 매매·보유 탭에서 바꿀 수 있어요';
+    var tail = ' · 종목 분야는 매매·보유 탭에서 바꿀 수 있어요';
+    if (q) {
+      var miss = C.valuate(state.data, state.account, q).missing.length;
+      if (miss) tail = ' · ' + miss + '종목은 매수금액 기준' + tail;
+      tail = ' · ' + stampText(q.fetchedAt) + ' 조회' + tail;
+    }
+    el.sectorSub.textContent = label + ' 기준' + tail;
 
     var R = 52;
     var len = 2 * Math.PI * R;
@@ -923,8 +1086,25 @@
   function renderHoldings() {
     var list = C.holdings(state.data, state.account);
     var cost = list.reduce(function (s, h) { return s + h.costKRW; }, 0);
+    var q = liveQuotes();
+    var v = q ? C.valuate(state.data, state.account, q) : null;
+
     el.holdCount.textContent = list.length ? list.length + '종목' : '—';
     el.holdCost.textContent = C.fmtCompactWon(cost);
+
+    if (v) {
+      el.holdEvalStat.hidden = false;
+      el.holdPlStat.hidden = false;
+      el.holdEval.textContent = C.fmtWon(v.value);
+      el.holdPl.innerHTML = esc(C.fmtSigned(v.stockPl, C.fmtCompactWon))
+        + ' <small>' + esc(C.fmtPct(v.stockPct)) + '</small>';
+      el.holdPl.className = v.stockPl > 0 ? 'up' : (v.stockPl < 0 ? 'down' : '');
+      el.holdSub.textContent = '현재가 기준 · ' + stampText(q.fetchedAt) + ' 조회 · 1달러 ' + C.fmtRate(v.fx) + '원';
+    } else {
+      el.holdEvalStat.hidden = true;
+      el.holdPlStat.hidden = true;
+      el.holdSub.textContent = '평균 매수단가와 매수금액(원)';
+    }
 
     if (!list.length) {
       el.holdings.innerHTML = '<p class="empty-mini"><b>아직 보유 종목이 없어요</b>‘+ 매매’로 첫 매수를 남겨 보세요.</p>';
@@ -934,6 +1114,29 @@
     el.holdings.innerHTML = list.map(function (h) {
       var title = h.symbol || h.name;
       var full = (h.symbol && h.name && h.name !== h.symbol) ? '<div class="holding-full">' + esc(h.name) + '</div>' : '';
+      var row2 = '';
+      if (q) {
+        var price = C.quotePrice(q, title);
+        var val = C.holdingValue(h, q, state.data);
+        var plv = val - h.costKRW;
+        var plp = h.costKRW ? (plv / h.costKRW) * 100 : null;
+        var chg = (price && price.pct !== null && price.pct !== undefined)
+          ? '<small class="chg ' + (price.pct > 0 ? 'up' : (price.pct < 0 ? 'down' : '')) + '">' + esc(C.fmtPct(price.pct)) + '</small>'
+          : '';
+        row2 = '<div class="holding-grid is-live">'
+          + '<div><span>현재가</span>'
+          + (price
+            ? '<b>' + esc(C.fmtPrice(price.p, h.currency)) + '</b>' + chg
+            : '<b class="muted">—</b><small class="chg">시세 없음</small>')
+          + '</div>'
+          + '<div><span>평가금액</span><b' + (price ? '' : ' class="muted"') + ' title="' + esc(C.fmtWon(val)) + '">' + esc(C.fmtCompactWon(val)) + '</b></div>'
+          + '<div><span>평가손익</span>'
+          + (price
+            ? '<b class="' + (plv > 0 ? 'up' : (plv < 0 ? 'down' : '')) + '" title="' + esc(C.fmtWon(plv)) + '">' + esc(C.fmtSigned(plv, C.fmtCompactWon)) + '</b>'
+              + '<small class="chg ' + (plv > 0 ? 'up' : (plv < 0 ? 'down' : '')) + '">' + esc(C.fmtPct(plp)) + '</small>'
+            : '<b class="muted">—</b>')
+          + '</div></div>';
+      }
       return '<div class="holding">'
         + '<div class="holding-top">'
         + '<div class="holding-name"><div class="holding-symbol">' + esc(title)
@@ -948,7 +1151,7 @@
         + '<div><span>수량</span><b>' + C.fmtQty(h.qty) + '</b></div>'
         + '<div><span>평균 매수단가</span><b>' + C.fmtPrice(h.avgNative, h.currency) + '</b></div>'
         + '<div><span>매수금액</span><b title="' + C.fmtWon(h.costKRW) + '">' + C.fmtCompactWon(h.costKRW) + '</b></div>'
-        + '</div></div>';
+        + '</div>' + row2 + '</div>';
     }).join('');
   }
 
@@ -1949,6 +2152,8 @@
       lockApp();
     });
 
+    el.btnQuote.addEventListener('click', function () { refreshQuotes(true); });
+
     el.accountChips.addEventListener('click', function (e) {
       var b = e.target.closest('.chip');
       if (!b) return;
@@ -2244,7 +2449,11 @@
       heroPl: 'hero-pl', heroPct: 'hero-pct', heroNote: 'hero-note',
       legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
       snapSub: 'snap-sub', btnSnapshot: 'btn-snapshot', snapTable: 'snap-table',
-      holdCount: 'hold-count', holdCost: 'hold-cost', holdings: 'holdings',
+      holdCount: 'hold-count', holdCost: 'hold-cost', holdSub: 'hold-sub',
+      holdEvalStat: 'hold-eval-stat', holdPlStat: 'hold-pl-stat', holdEval: 'hold-eval', holdPl: 'hold-pl',
+      holdings: 'holdings',
+      quoteBar: 'quote-bar', quoteState: 'quote-state', quoteDetail: 'quote-detail',
+      btnQuote: 'btn-quote', quoteBtnText: 'quote-btn-text',
       sectorSub: 'sector-sub', sectorChart: 'sector-chart',
       sectorModal: 'sector-modal', sectorNote: 'sector-note', sectorSelect: 'sector-select',
       sectorError: 'sector-error', sectorCancel: 'sector-cancel', sectorSave: 'sector-save',
@@ -2293,6 +2502,7 @@
 
   function boot() {
     cacheEls();
+    state.quotes = Q.read();
     if (!K.available()) {
       showLock();
       showLockError('이 브라우저에서는 암호화를 쓸 수 없어요. 크롬이나 사파리를 최신으로 업데이트해 주세요.');
