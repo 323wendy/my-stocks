@@ -1063,10 +1063,10 @@ h1 {
 
 .sector-donut-wrap {
   flex: none;
-  width: 132px;
+  width: 140px;
   margin: 0 auto;
 }
-.sector-donut { display: block; width: 132px; height: 132px; }
+.sector-donut { display: block; width: 140px; height: 140px; }
 .sector-donut .donut-top {
   fill: var(--ink);
   font-size: 15px;
@@ -1085,6 +1085,7 @@ h1 {
   flex: 1 1 186px;
   min-width: 0;
   display: grid;
+  align-content: center;
 }
 
 .sector-row {
@@ -1092,7 +1093,7 @@ h1 {
   grid-template-columns: 8px minmax(0, 1fr) auto;
   column-gap: 7px;
   align-items: center;
-  padding: 5px 0;
+  padding: 3.5px 0;
   border-top: 1px solid var(--line-soft);
 }
 .sector-row:first-child { border-top: 0; }
@@ -1111,18 +1112,21 @@ h1 {
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: -.2px;
+  line-height: 1.35;
 }
 .sector-pct {
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+  line-height: 1.35;
 }
 .sector-amt {
   grid-column: 2 / -1;
   color: var(--ink-3);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
 
