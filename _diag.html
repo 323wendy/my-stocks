@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>quote diag</title>
+<style>body{font:12px/1.4 monospace;padding:10px}pre{white-space:pre-wrap;word-break:break-all}</style>
+</head><body><pre id="out">running…</pre>
+<script>
+var OUT = document.getElementById('out');
+function log(s){ OUT.textContent += '\n' + s; }
+function short(t){ return String(t).replace(/\s+/g,' ').slice(0,160); }
+
+async function tryFetch(name, url, opts){
+  var t0 = Date.now();
+  try {
+    var ctl = new AbortController();
+    var timer = setTimeout(function(){ ctl.abort(); }, 9000);
+    var r = await fetch(url, Object.assign({signal: ctl.signal}, opts||{}));
+    clearTimeout(timer);
+    var txt = await r.text();
+    log(name + ' → ' + r.status + ' ' + (Date.now()-t0) + 'ms · ' + short(txt));
+    return {ok:r.ok, status:r.status, text:txt, name:name};
+  } catch(e) {
+    log(name + ' → FAIL ' + (Date.now()-t0) + 'ms · ' + short(e && (e.name+': '+e.message)));
+    return {ok:false, error:String(e)};
+  }
+}
+
+var enc = encodeURIComponent;
+var NA = 'https://m.stock.naver.com/api/stock/005930/basic';
+var NA_RE = 'https://polling.finance.naver.com/api/realtime?query=SERVICE_ITEM:005930,0193T0';
+var YH_US = 'https://query1.finance.yahoo.com/v8/finance/chart/TQQQ?range=1d&interval=1d';
+var YH_KR = 'https://query1.finance.yahoo.com/v8/finance/chart/133690.KS?range=1d&interval=1d';
+var YH_KR2 = 'https://query1.finance.yahoo.com/v8/finance/chart/0193T0.KS?range=1d&interval=1d';
+var FX_ER = 'https://open.er-api.com/v6/latest/USD';
+var FX_FR = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=KRW';
+var FX_JS = 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json';
+
+var PROXIES = [
+  ['allorigins-raw', function(u){ return 'https://api.allorigins.win/raw?url=' + enc(u); }],
+  ['allorigins-get', function(u){ return 'https://api.allorigins.win/get?url=' + enc(u); }],
+  ['codetabs', function(u){ return 'https://api.codetabs.com/v1/proxy?quest=' + enc(u); }],
+  ['corsworkers', function(u){ return 'https://test.cors.workers.dev/?' + u; }],
+  ['isomorphic', function(u){ return 'https://cors.isomorphic-git.org/' + u; }],
+  ['corslol', function(u){ return 'https://api.cors.lol/?url=' + enc(u); }],
+  ['corsfix', function(u){ return 'https://proxy.corsfix.com/?' + u; }],
+  ['thingproxy', function(u){ return 'https://thingproxy.freeboard.io/fetch/' + u; }],
+  ['whateverorigin', function(u){ return 'https://whateverorigin.org/get?url=' + enc(u); }]
+];
+
+(async function(){
+  OUT.textContent = 'origin: ' + location.origin;
+  log('--- FX direct ---');
+  await tryFetch('fx er-api', FX_ER);
+  await tryFetch('fx frankfurter.dev', FX_FR);
+  await tryFetch('fx jsdelivr', FX_JS);
+  log('--- KR direct ---');
+  await tryFetch('naver m.stock direct', NA);
+  await tryFetch('naver polling direct', NA_RE);
+  await tryFetch('yahoo .KS direct', YH_KR);
+  await tryFetch('yahoo .KS(0193T0) direct', YH_KR2);
+  log('--- US direct ---');
+  await tryFetch('yahoo US direct', YH_US);
+  log('--- proxies on Naver basic ---');
+  for (var i=0;i<PROXIES.length;i++){
+    await tryFetch('px ' + PROXIES[i][0] + ' naver', PROXIES[i][1](NA));
+  }
+  log('--- proxies on Naver realtime ---');
+  for (var i=0;i<PROXIES.length;i++){
+    await tryFetch('px ' + PROXIES[i][0] + ' realtime', PROXIES[i][1](NA_RE));
+  }
+  log('--- proxies on Yahoo US ---');
+  for (var i=0;i<PROXIES.length;i++){
+    await tryFetch('px ' + PROXIES[i][0] + ' yahooUS', PROXIES[i][1](YH_US));
+  }
+  log('--- proxies on Yahoo KR ---');
+  for (var i=0;i<PROXIES.length;i++){
+    await tryFetch('px ' + PROXIES[i][0] + ' yahooKR', PROXIES[i][1](YH_KR));
+  }
+  log('--- done ---');
+})();
+</script></body></html>
