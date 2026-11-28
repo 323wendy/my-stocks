@@ -113,6 +113,12 @@ def normalize(payload: dict) -> dict:
         return value if isinstance(value, list) else []
 
     deleted = payload.get("deleted") if isinstance(payload.get("deleted"), dict) else {}
+    realized_meta = payload.get("realizedMeta") if isinstance(payload.get("realizedMeta"), dict) else {}
+
+    def dict_of(key):
+        value = payload.get(key)
+        return value if isinstance(value, dict) else {}
+
     return {
         "app": APP,
         "version": 1,
@@ -123,10 +129,15 @@ def normalize(payload: dict) -> dict:
         "trades": list_of("trades"),
         "cashflows": list_of("cashflows"),
         "snapshots": sorted(list_of("snapshots"), key=lambda s: str(s.get("month", ""))),
+        "realizedPnl": sorted(list_of("realizedPnl"), key=lambda r: str(r.get("month", ""))),
+        "realizedYears": sorted(list_of("realizedYears"), key=lambda y: str(y.get("year", ""))),
+        "realizedMeta": realized_meta,
         "deleted": {
-            "trades": deleted.get("trades") if isinstance(deleted.get("trades"), dict) else {},
-            "cashflows": deleted.get("cashflows") if isinstance(deleted.get("cashflows"), dict) else {},
-            "snapshots": deleted.get("snapshots") if isinstance(deleted.get("snapshots"), dict) else {},
+            "trades": dict_of("deleted").get("trades") if isinstance(dict_of("deleted").get("trades"), dict) else {},
+            "cashflows": dict_of("deleted").get("cashflows") if isinstance(dict_of("deleted").get("cashflows"), dict) else {},
+            "snapshots": dict_of("deleted").get("snapshots") if isinstance(dict_of("deleted").get("snapshots"), dict) else {},
+            "realizedPnl": dict_of("deleted").get("realizedPnl") if isinstance(dict_of("deleted").get("realizedPnl"), dict) else {},
+            "realizedYears": dict_of("deleted").get("realizedYears") if isinstance(dict_of("deleted").get("realizedYears"), dict) else {},
         },
     }
 
@@ -141,11 +152,12 @@ def read_password(env_name: str = "MY_STOCKS_PIN") -> str:
 
 
 def summary(payload: dict) -> str:
-    return "계좌 {a}개 · 매매 {t}건 · 입출금 {c}건 · 스냅샷 {s}개".format(
+    return "계좌 {a}개 · 매매 {t}건 · 입출금 {c}건 · 스냅샷 {s}개 · 실현손익 {p}개월".format(
         a=len(payload.get("accounts") or []),
         t=len(payload.get("trades") or []),
         c=len(payload.get("cashflows") or []),
         s=len(payload.get("snapshots") or []),
+        p=len(payload.get("realizedPnl") or []),
     )
 
 

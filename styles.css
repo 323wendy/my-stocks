@@ -367,7 +367,7 @@ h1 {
   top: 6px;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   padding: 4px;
   margin: 2px 0 0;
@@ -383,13 +383,14 @@ h1 {
   border-radius: 12px;
   background: none;
   color: #6f7a8b;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 700;
-  letter-spacing: -.3px;
+  letter-spacing: -.4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
+  white-space: nowrap;
   transition: background .15s ease, color .15s ease;
 }
 .tab.is-active {
@@ -397,7 +398,7 @@ h1 {
   color: var(--ink);
   box-shadow: 0 1px 4px rgba(30, 44, 62, .12);
 }
-.tab-emoji { font-size: 15px; }
+.tab-emoji { font-size: 14px; }
 
 .app-main { padding: 14px 16px 0; }
 
@@ -413,6 +414,7 @@ h1 {
    ============================================================ */
 
 .card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -1048,6 +1050,205 @@ h1 {
 .bars .bar-hit { fill: transparent; }
 
 /* ============================================================
+   실현손익
+   ============================================================ */
+
+.hero-value.up { color: var(--up); }
+.hero-value.down { color: var(--down); }
+
+.pnl-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-bottom: 10px;
+}
+
+.pnl-card {
+  display: block;
+  min-width: 0;
+  padding: 11px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-2);
+  text-align: left;
+  transition: background .15s ease;
+}
+.pnl-card:active { background: #eef2f7; }
+
+.pnl-card-year {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -.2px;
+}
+.pnl-card-year i {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.pnl-card-sum {
+  display: block;
+  margin: 3px 0 7px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.5px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pnl-card-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.65;
+}
+.pnl-card-line i {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pnl-card-sum.up, .pnl-card-line i.up { color: var(--up); }
+.pnl-card-sum.down, .pnl-card-line i.down { color: var(--down); }
+
+.pnl-table { padding-bottom: 8px; }
+
+.pnl-year {
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.pnl-year:last-child { margin-bottom: 0; }
+
+.pnl-year summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 8px;
+  align-items: baseline;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.pnl-year summary::-webkit-details-marker { display: none; }
+.pnl-year[open] summary { border-bottom: 1px solid var(--line); }
+
+.pnl-y { color: var(--ink); font-size: 13px; font-weight: 800; letter-spacing: -.2px; }
+.pnl-y-sum {
+  text-align: right;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+}
+.pnl-y-sub {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pnl-y-sum.up, .pnl-foot b.up { color: var(--up); }
+.pnl-y-sum.down, .pnl-foot b.down { color: var(--down); }
+
+.pnl-rows { padding: 2px 0; }
+
+.pnl-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 2px 8px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: none;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.pnl-rows .pnl-row:first-child { border-top: 0; }
+.pnl-row:active { background: #eef2f7; }
+
+.pnl-m { color: var(--ink-2); font-size: 11.5px; font-weight: 700; }
+.pnl-usd { color: var(--ink); font-size: 12.5px; font-weight: 700; text-align: right; }
+.pnl-krw { color: var(--ink); font-size: 12.5px; font-weight: 700; text-align: right; }
+.pnl-krw.up { color: var(--up); }
+.pnl-krw.down { color: var(--down); }
+.pnl-tag { grid-column: 1 / -1; color: var(--rose-ink); font-size: 11px; font-weight: 700; }
+.pnl-memo {
+  grid-column: 1 / -1;
+  margin-top: 1px;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pnl-foot {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 9px 12px 10px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.pnl-foot span { display: block; color: var(--ink-3); font-size: 10.5px; font-weight: 600; }
+.pnl-foot b {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pnl-foot div:nth-child(2) { text-align: center; }
+.pnl-foot div:nth-child(3) { text-align: right; }
+
+.pnl-ref {
+  margin: 0;
+  padding: 0 12px 10px;
+  background: #fff;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.bars .bar-year { fill: #8b96a6; font-size: 10px; font-weight: 800; font-family: inherit; }
+.bars .year-line { stroke: var(--line); stroke-width: 1; }
+.pnl-bar { cursor: pointer; }
+
+.preview-note { color: var(--ink-3); font-weight: 600; }
+
+.dialog-label {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+
+/* ============================================================
    모달 · 시트
    ============================================================ */
 
@@ -1089,6 +1290,9 @@ h1 {
 @media (min-width: 620px) {
   .modal { align-items: center; padding: 24px; }
   .sheet { border-radius: 26px; }
+  .tab { font-size: 15px; gap: 5px; letter-spacing: -.3px; }
+  .tab-emoji { font-size: 15px; }
+  .pnl-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 .sheet.full { max-height: 94dvh; }

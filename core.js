@@ -251,6 +251,57 @@
     };
   }
 
+  /* ---------------- 월별 실현손익 (일반계좌) ---------------- */
+
+  /* 한 달치 실현손익. usd·krw는 그 달에 실현한 손익, taxKrw는 그 달에 낸 양도세(선택). */
+  function normalizePnl(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var month = monthOf(firstOf(raw, ['month', '월', 'date', '날짜', '기준월']));
+    if (!month) return null;
+    var item = {
+      id: str(firstOf(raw, ['id', '_id', 'key'])) || ('pnl-' + month),
+      month: month,
+      usd: round(toNumber(firstOf(raw, ['usd', '달러', '달러손익', 'usdPnl'])), 2),
+      krw: Math.round(toNumber(firstOf(raw, ['krw', '원화', '원화손익', 'krwPnl']))),
+      taxKrw: Math.round(toNumber(firstOf(raw, ['taxKrw', '양도세', 'tax']))),
+      memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
+      createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
+      updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
+    };
+    return item;
+  }
+
+  /* 연도별 세금·합계(시트에 적힌 값). 없으면 달별 합으로 계산합니다. */
+  function normalizePnlYear(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var year = Number(firstOf(raw, ['year', '연도', 'y']));
+    if (!(year >= 1990 && year <= 2200)) return null;
+    return {
+      year: String(year),
+      sumUsd: round(toNumber(raw.sumUsd), 2),
+      sumKrw: Math.round(toNumber(raw.sumKrw)),
+      taxUsd: round(toNumber(raw.taxUsd), 2),
+      taxKrw: Math.round(toNumber(raw.taxKrw)),
+      netUsd: round(toNumber(raw.netUsd), 2),
+      netKrw: Math.round(toNumber(raw.netKrw)),
+      refTaxKrw: Math.round(toNumber(raw.refTaxKrw)),
+      refGrossKrw: Math.round(toNumber(raw.refGrossKrw)),
+      refNetKrw: Math.round(toNumber(raw.refNetKrw)),
+      updatedAt: str(raw.updatedAt) || new Date().toISOString()
+    };
+  }
+
+  function normalizePnlMeta(raw) {
+    raw = raw && typeof raw === 'object' ? raw : {};
+    return {
+      fx: toNumber(raw.fx) > 0 ? toNumber(raw.fx) : 0,
+      actualKrw: Math.round(toNumber(raw.actualKrw)),
+      asOf: monthOf(raw.asOf) || '',
+      note: str(raw.note),
+      updatedAt: str(raw.updatedAt) || new Date().toISOString()
+    };
+  }
+
   function emptyData() {
     return {
       app: APP,
@@ -261,7 +312,10 @@
       trades: [],
       cashflows: [],
       snapshots: [],
-      deleted: { trades: {}, cashflows: {}, snapshots: {} }
+      realizedPnl: [],
+      realizedYears: [],
+      realizedMeta: normalizePnlMeta(null),
+      deleted: { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
     };
   }
 
@@ -281,9 +335,9 @@
   }
 
   function normalizeDeleted(raw) {
-    var out = { trades: {}, cashflows: {}, snapshots: {} };
+    var out = { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
     raw = raw && typeof raw === 'object' ? raw : {};
-    ['trades', 'cashflows', 'snapshots'].forEach(function (k) {
+    ['trades', 'cashflows', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var src = raw[k];
       if (Array.isArray(src)) {
         src.forEach(function (id) { if (id) out[k][str(id)] = new Date().toISOString(); });
@@ -329,6 +383,28 @@
     snapshots.sort(function (a, b) { return a.month < b.month ? -1 : 1; });
     if (snapshots.length) snapshots.forEach(function (s) { Object.keys(s.accounts).forEach(function (n) { accountNames.push(n); }); });
 
+    var realizedPnl = [];
+    var seenPnlId = {};
+    var seenPnlMonth = {};
+    (Array.isArray(raw.realizedPnl) ? raw.realizedPnl : []).forEach(function (p) {
+      var item = normalizePnl(p);
+      if (!item || seenPnlId[item.id] || seenPnlMonth[item.month]) return;
+      seenPnlId[item.id] = true;
+      seenPnlMonth[item.month] = true;
+      realizedPnl.push(item);
+    });
+    realizedPnl.sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+
+    var realizedYears = [];
+    var seenYear = {};
+    (Array.isArray(raw.realizedYears) ? raw.realizedYears : []).forEach(function (y) {
+      var item = normalizePnlYear(y);
+      if (!item || seenYear[item.year]) return;
+      seenYear[item.year] = true;
+      realizedYears.push(item);
+    });
+    realizedYears.sort(function (a, b) { return a.year < b.year ? -1 : 1; });
+
     return {
       app: APP,
       version: 1,
@@ -338,6 +414,9 @@
       trades: trades,
       cashflows: cashflows,
       snapshots: snapshots,
+      realizedPnl: realizedPnl,
+      realizedYears: realizedYears,
+      realizedMeta: normalizePnlMeta(raw.realizedMeta),
       deleted: normalizeDeleted(raw.deleted)
     };
   }
@@ -562,6 +641,74 @@
     };
   }
 
+  /* ---------------- 실현손익 계산 ---------------- */
+
+  function pnlRows(data) {
+    return ((data && data.realizedPnl) || []).slice().sort(function (a, b) {
+      if (a.month !== b.month) return a.month < b.month ? 1 : -1;
+      return String(a.id) < String(b.id) ? 1 : -1;
+    });
+  }
+
+  function pnlYearRecord(data, year) {
+    var list = (data && data.realizedYears) || [];
+    for (var i = 0; i < list.length; i++) if (String(list[i].year) === String(year)) return list[i];
+    return null;
+  }
+
+  /* 연도별 묶음(최근 연도 먼저). 세전은 달별 합, 세금·실수입은 연도 기록이 있으면 그 값을 씁니다.
+     달별 기록을 고쳐 합이 시트 값과 달라지면 계산값으로 돌아갑니다. */
+  function pnlSummary(data) {
+    var fx = toNumber(data && data.realizedMeta && data.realizedMeta.fx);
+    var map = {};
+    pnlRows(data).forEach(function (r) {
+      var y = r.month.slice(0, 4);
+      if (!map[y]) map[y] = { year: y, months: [], sumUsd: 0, sumKrw: 0, taxPaidKrw: 0 };
+      var g = map[y];
+      g.months.push(r);
+      g.sumUsd += r.usd;
+      g.sumKrw += r.krw;
+      g.taxPaidKrw += (r.taxKrw || 0);
+    });
+    ((data && data.realizedYears) || []).forEach(function (rec) {
+      if (!map[rec.year]) map[rec.year] = { year: rec.year, months: [], sumUsd: 0, sumKrw: 0, taxPaidKrw: 0 };
+    });
+    return Object.keys(map).sort().reverse().map(function (y) {
+      var g = map[y];
+      var rec = pnlYearRecord(data, y);
+      var calcUsd = round(g.sumUsd, 2);
+      var calcKrw = Math.round(g.sumKrw);
+      var unchanged = !!rec && Math.abs(rec.sumKrw - calcKrw) <= 5;
+      g.sumUsd = unchanged && rec.sumUsd ? rec.sumUsd : calcUsd;
+      g.sumKrw = unchanged && rec.sumKrw ? rec.sumKrw : calcKrw;
+      g.taxUsd = rec ? rec.taxUsd : 0;
+      g.taxKrw = rec ? rec.taxKrw : 0;
+      g.netUsd = round(g.sumUsd - g.taxUsd, 2);
+      if (unchanged && typeof rec.netKrw === 'number') g.netKrw = rec.netKrw;
+      else g.netKrw = fx ? Math.round(g.netUsd * fx) : Math.round(g.sumKrw - g.taxKrw);
+      g.sumUsdSheet = rec ? rec.sumUsd : null;
+      g.sumKrwSheet = rec ? rec.sumKrw : null;
+      g.refTaxKrw = rec ? rec.refTaxKrw : 0;
+      g.refGrossKrw = rec ? rec.refGrossKrw : 0;
+      g.refNetKrw = rec ? rec.refNetKrw : 0;
+      g.count = g.months.length;
+      return g;
+    });
+  }
+
+  /* 누적 실제실현손익 — 시트에 적힌 기준값 + 그 뒤에 추가된 달의 원화 손익. */
+  function pnlTotal(data) {
+    var meta = (data && data.realizedMeta) || {};
+    var base = toNumber(meta.actualKrw);
+    if (!base) {
+      return ((data && data.realizedPnl) || []).reduce(function (s, r) { return s + r.krw; }, 0);
+    }
+    var asOf = meta.asOf || '';
+    if (!asOf) return base;
+    ((data && data.realizedPnl) || []).forEach(function (r) { if (r.month > asOf) base += r.krw; });
+    return base;
+  }
+
   /* ---------------- 두 기기 합치기 ---------------- */
 
   function tombstoneTime(map, id) {
@@ -575,6 +722,23 @@
     return timeOf(a) >= timeOf(b) ? a : b;
   }
 
+  function mergePnlMeta(x, y) {
+    var mx = x || {};
+    var my = y || {};
+    function rich(m) {
+      return !!(toNumber(m.actualKrw) || toNumber(m.fx) || str(m.note) || str(m.asOf));
+    }
+    var base = rich(mx) ? mx : (rich(my) ? my : mx);
+    var other = base === mx ? my : mx;
+    return normalizePnlMeta({
+      fx: toNumber(base.fx) || toNumber(other.fx),
+      actualKrw: toNumber(base.actualKrw) || toNumber(other.actualKrw),
+      asOf: base.asOf || other.asOf,
+      note: base.note || other.note,
+      updatedAt: base.updatedAt || other.updatedAt
+    });
+  }
+
   function mergeData(a, b) {
     var x = normalizeData(a);
     var y = normalizeData(b);
@@ -584,8 +748,8 @@
     /* 설정은 이 기기 값을 우선합니다. */
     out.settings = { usdRate: x.settings.usdRate || y.settings.usdRate };
 
-    out.deleted = { trades: {}, cashflows: {}, snapshots: {} };
-    ['trades', 'cashflows', 'snapshots'].forEach(function (k) {
+    out.deleted = { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
+    ['trades', 'cashflows', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var all = {};
       [x.deleted[k], y.deleted[k]].forEach(function (m) {
         Object.keys(m || {}).forEach(function (id) {
@@ -618,6 +782,11 @@
     out.cashflows = mergeList('cashflows', function (c) { return c.id; });
     out.snapshots = mergeList('snapshots', function (s) { return s.month; })
       .sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+    out.realizedPnl = mergeList('realizedPnl', function (p) { return p.id; })
+      .sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+    out.realizedYears = mergeList('realizedYears', function (y) { return String(y.year); })
+      .sort(function (a, b) { return a.year < b.year ? -1 : 1; });
+    out.realizedMeta = mergePnlMeta(x.realizedMeta, y.realizedMeta);
 
     out.updatedAt = new Date().toISOString();
     return out;
@@ -634,6 +803,9 @@
       trades: sortById(d.trades),
       cashflows: sortById(d.cashflows),
       snapshots: d.snapshots.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
+      realizedPnl: d.realizedPnl.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
+      realizedYears: d.realizedYears.slice().sort(function (a, b) { return a.year < b.year ? -1 : 1; }),
+      realizedMeta: d.realizedMeta,
       deleted: d.deleted
     };
   }
@@ -651,6 +823,14 @@
 
   function fmtWon(n) {
     return fmtInt(n) + '원';
+  }
+
+  /* 달러: $1,234.56 / -$1,234.56 */
+  function fmtUsd(n, digits) {
+    var v = Number(n) || 0;
+    var d = typeof digits === 'number' ? digits : 2;
+    var body = Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    return (v < 0 ? '-$' : '$') + body;
   }
 
   /* 1억 2,851만 · 5,188만 · 3,200 처럼 짧게 */
@@ -747,6 +927,9 @@
     normalizeTrade: normalizeTrade,
     normalizeCashflow: normalizeCashflow,
     normalizeSnapshot: normalizeSnapshot,
+    normalizePnl: normalizePnl,
+    normalizePnlYear: normalizePnlYear,
+    normalizePnlMeta: normalizePnlMeta,
     stamp: stamp,
     timeOf: timeOf,
     tradesOf: tradesOf,
@@ -760,10 +943,15 @@
     snapshotTotals: snapshotTotals,
     series: series,
     summary: summary,
+    pnlRows: pnlRows,
+    pnlSummary: pnlSummary,
+    pnlTotal: pnlTotal,
+    pnlYearRecord: pnlYearRecord,
     mergeData: mergeData,
     fingerprint: fingerprint,
     fmtInt: fmtInt,
     fmtWon: fmtWon,
+    fmtUsd: fmtUsd,
     fmtCompact: fmtCompact,
     fmtCompactWon: fmtCompactWon,
     fmtSigned: fmtSigned,

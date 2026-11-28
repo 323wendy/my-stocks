@@ -30,6 +30,9 @@
     tradeEditId: null,
     cashEditId: null,
     snapMonth: null,
+    pnlEditId: null,
+    pnlTaxYear: '',
+    pnlOpen: {},
     confirmResolve: null,
     connecting: false
   };
@@ -496,7 +499,7 @@
   function loadUI() {
     try {
       var d = JSON.parse(root.localStorage.getItem(UI_KEY) || 'null') || {};
-      if (d.view && ['assets', 'trades', 'cash'].indexOf(d.view) >= 0) state.view = d.view;
+      if (d.view && ['assets', 'trades', 'cash', 'pnl'].indexOf(d.view) >= 0) state.view = d.view;
       if (typeof d.account === 'string') state.account = d.account;
       if (d.series && typeof d.series === 'object') {
         state.series.total = d.series.total !== false;
@@ -525,6 +528,7 @@
     renderHoldings();
     renderTrades();
     renderCash();
+    renderPnl();
     syncUI();
   }
 
@@ -537,6 +541,7 @@
     el.viewAssets.hidden = state.view !== 'assets';
     el.viewTrades.hidden = state.view !== 'trades';
     el.viewCash.hidden = state.view !== 'cash';
+    el.viewPnl.hidden = state.view !== 'pnl';
   }
 
   function renderAccounts() {
@@ -982,6 +987,163 @@
     el.cashBars.innerHTML = out;
   }
 
+  /* ---------------- 실현손익 ---------------- */
+
+  function wonText(v) {
+    var n = Math.round(Number(v) || 0);
+    return (n < 0 ? '-' : '') + '₩' + Math.abs(n).toLocaleString('ko-KR');
+  }
+
+  function signedWon(v) {
+    var n = Math.round(Number(v) || 0);
+    if (n > 0) return '+₩' + n.toLocaleString('ko-KR');
+    if (n < 0) return '-₩' + Math.abs(n).toLocaleString('ko-KR');
+    return '₩0';
+  }
+
+  function tone(v) { return v > 0 ? 'up' : (v < 0 ? 'down' : ''); }
+
+  function renderPnl() {
+    var meta = state.data.realizedMeta || {};
+    var rows = C.pnlRows(state.data);
+    var years = C.pnlSummary(state.data);
+    var total = C.pnlTotal(state.data);
+
+    el.pnlTotal.textContent = C.fmtWon(total);
+    el.pnlTotal.className = 'hero-value ' + tone(total);
+    if (rows.length) {
+      var first = rows[rows.length - 1].month;
+      var last = rows[0].month;
+      el.pnlAsOf.textContent = C.monthLabel(first) + ' ~ ' + C.monthLabel(last);
+    } else {
+      el.pnlAsOf.textContent = '기록 없음';
+    }
+
+    var thisYear = C.thisMonth().slice(0, 4);
+    var pick = null;
+    years.forEach(function (y) { if (y.year === thisYear) pick = y; });
+    if (!pick && years.length) pick = years[0];
+    el.pnlYearLabel.textContent = pick ? pick.year + '년 실수입' : '실수입';
+    el.pnlYearNet.textContent = pick ? C.fmtCompactWon(pick.netKrw) : '—';
+    el.pnlYearNet.className = pick ? tone(pick.netKrw) : '';
+
+    var taxSum = years.reduce(function (s, y) { return s + (y.taxKrw || 0); }, 0);
+    el.pnlTaxSum.textContent = taxSum ? C.fmtCompactWon(taxSum) : '—';
+
+    var note = [];
+    if (meta.fx) note.push('기준환율 ' + C.fmtRate(meta.fx) + '원');
+    if (meta.note) note.push(meta.note);
+    note.push('비고의 입금·출금 메모는 입출금 탭과 같은 내역이라 참고로만 보여 줘요.');
+    el.pnlNote.textContent = note.join(' · ');
+
+    if (!years.length) {
+      el.pnlCards.innerHTML = '<p class="empty-mini">연도 기록이 없어요.</p>';
+      el.pnlTable.innerHTML = '<p class="empty-mini"><b>아직 실현손익 기록이 없어요</b>‘+ 추가’로 달마다 실현한 손익을 남겨 보세요.</p>';
+      el.pnlSub.textContent = '';
+      el.pnlBars.innerHTML = '<p class="empty-mini">달마다 실현손익을 남기면 막대로 보여요.</p>';
+      return;
+    }
+
+    var cards = '';
+    years.forEach(function (y) {
+      cards += '<button type="button" class="pnl-card" data-year="' + y.year + '" aria-label="' + y.year + '년 세금 고치기">'
+        + '<span class="pnl-card-year">' + y.year + '<i>' + (y.count ? y.count + '개월' : '') + '</i></span>'
+        + '<b class="pnl-card-sum ' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</b>'
+        + '<span class="pnl-card-line"><span>세금</span><i>' + (y.taxKrw ? wonText(y.taxKrw) : '—') + '</i></span>'
+        + '<span class="pnl-card-line"><span>실수입</span><i class="' + tone(y.netKrw) + '">' + (y.count || y.taxKrw ? signedWon(y.netKrw) : '—') + '</i></span>'
+        + '</button>';
+    });
+    el.pnlCards.innerHTML = cards;
+
+    el.pnlSub.textContent = rows.length + '개월 · 달을 누르면 고칠 수 있어요';
+    var html = '';
+    years.forEach(function (y, idx) {
+      var open = state.pnlOpen.hasOwnProperty(y.year) ? state.pnlOpen[y.year] : idx < 2;
+      html += '<details class="pnl-year" data-y="' + y.year + '"' + (open ? ' open' : '') + '>'
+        + '<summary>'
+        + '<span class="pnl-y">' + y.year + '</span>'
+        + '<span class="pnl-y-sum ' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</span>'
+        + '<span class="pnl-y-sub">세금 ' + (y.taxKrw ? wonText(y.taxKrw) : '—') + ' · 실수입 ' + signedWon(y.netKrw) + '</span>'
+        + '</summary>'
+        + '<div class="pnl-rows">';
+      y.months.forEach(function (r) {
+        html += '<button type="button" class="pnl-row" data-pnl="' + esc(r.id) + '">'
+          + '<span class="pnl-m">' + Number(r.month.slice(5, 7)) + '월</span>'
+          + '<span class="pnl-usd">' + C.fmtUsd(r.usd) + '</span>'
+          + '<span class="pnl-krw ' + tone(r.krw) + '">' + wonText(r.krw) + '</span>';
+        if (r.taxKrw) html += '<span class="pnl-tag">양도세 ' + wonText(r.taxKrw) + '</span>';
+        if (r.memo) html += '<span class="pnl-memo">' + esc(r.memo) + '</span>';
+        html += '</button>';
+      });
+      html += '</div>'
+        + '<div class="pnl-foot">'
+        + '<div><span>세전</span><b class="' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</b></div>'
+        + '<div><span>세금</span><b>' + (y.taxKrw ? wonText(y.taxKrw) : '—') + '</b></div>'
+        + '<div><span>실수입</span><b class="' + tone(y.netKrw) + '">' + signedWon(y.netKrw) + '</b></div>'
+        + '</div>';
+      if (y.refTaxKrw || y.refGrossKrw || y.refNetKrw) {
+        html += '<p class="pnl-ref">시트 참고 — 실 양도소득세 ' + wonText(y.refTaxKrw)
+          + ' · 양도소득총합계 ' + wonText(y.refGrossKrw) + ' · 계 ' + wonText(y.refNetKrw) + '</p>';
+      }
+      html += '</details>';
+    });
+    el.pnlTable.innerHTML = html;
+
+    renderPnlBars(rows);
+  }
+
+  function renderPnlBars(rows) {
+    if (!rows.length) {
+      el.pnlBars.innerHTML = '<p class="empty-mini">달마다 실현손익을 남기면 막대로 보여요.</p>';
+      return;
+    }
+    var chrono = rows.slice().reverse();
+    var vals = chrono.map(function (r) { return r.krw; });
+    var maxAbs = 0;
+    vals.forEach(function (v) { maxAbs = Math.max(maxAbs, Math.abs(v)); });
+    if (!maxAbs) maxAbs = 1;
+    var hasNeg = vals.some(function (v) { return v < 0; });
+    var hasPos = vals.some(function (v) { return v > 0; });
+    var colW = 30;
+    var W = chrono.length * colW;
+    var H = 172;
+    var plotTop = 26;
+    var plotBottom = H - 26;
+    var base = plotBottom;
+    if (hasNeg && hasPos) base = plotTop + (plotBottom - plotTop) * 0.58;
+    else if (hasNeg) base = plotTop + 4;
+    var upH = base - plotTop;
+    var downH = plotBottom - base;
+
+    var out = '<div class="bars-scroll"><svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H
+      + '" role="img" aria-label="월별 실현손익 막대 그래프" style="width:' + W + 'px">';
+    out += '<line class="zero" x1="0" y1="' + base.toFixed(1) + '" x2="' + W + '" y2="' + base.toFixed(1) + '"/>';
+
+    chrono.forEach(function (r, i) {
+      var v = r.krw;
+      var h = (Math.abs(v) / maxAbs) * (v >= 0 ? upH : downH);
+      var y = v >= 0 ? base - h : base;
+      var cls = v >= 0 ? 'bar-up' : 'bar-down';
+      var x = i * colW + (colW - 18) / 2;
+      out += '<g class="pnl-bar" data-month="' + r.month + '">'
+        + '<rect class="' + cls + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="18" height="' + Math.max(2, h).toFixed(1) + '" rx="4">'
+        + '<title>' + C.monthLabelKo(r.month) + ' ' + signedWon(v) + '</title></rect>'
+        + '<rect class="bar-hit" x="' + (i * colW).toFixed(1) + '" y="' + plotTop + '" width="' + colW + '" height="' + (plotBottom - plotTop + 18) + '"/></g>';
+      out += '<text class="bar-label" x="' + (i * colW + colW / 2).toFixed(1) + '" y="' + (H - 8)
+        + '" text-anchor="middle">' + Number(r.month.slice(5, 7)) + '월</text>';
+      if (r.month.slice(5, 7) === '01' || i === 0) {
+        out += '<text class="bar-year" x="' + (i * colW + 2).toFixed(1) + '" y="13" text-anchor="start">' + r.month.slice(0, 4) + '</text>';
+        if (i > 0) {
+          out += '<line class="year-line" x1="' + (i * colW).toFixed(1) + '" y1="17" x2="' + (i * colW).toFixed(1) + '" y2="' + plotBottom + '"/>';
+        }
+      }
+    });
+    out += '</svg></div>';
+    el.pnlBars.innerHTML = out;
+    var sc = el.pnlBars.querySelector('.bars-scroll');
+    if (sc) sc.scrollLeft = sc.scrollWidth;
+  }
+
   /* ---------------- 매매 모달 ---------------- */
 
   function chipHTML(accounts, selected, prefix) {
@@ -1170,6 +1332,159 @@
     commit();
     closeModal(el.cashModal);
     toast('입출금을 삭제했어요.');
+  }
+
+  /* ---------------- 실현손익 모달 ---------------- */
+
+  function pnlNextMonth() {
+    var rows = C.pnlRows(state.data);
+    if (rows.length) return C.addMonths(rows[0].month, 1);
+    return C.thisMonth();
+  }
+
+  function openPnl(id, month) {
+    var row = id ? state.data.realizedPnl.filter(function (x) { return x.id === id; })[0] : null;
+    if (!row && month) row = state.data.realizedPnl.filter(function (x) { return x.month === month; })[0] || null;
+    state.pnlEditId = row ? row.id : null;
+    el.pnlTitle.textContent = row ? '실현손익 수정' : '실현손익 추가';
+    el.pfMonth.value = row ? row.month : pnlNextMonth();
+    el.pfUsd.value = row && row.usd ? String(row.usd) : '';
+    el.pfKrw.value = row && row.krw ? C.fmtInt(row.krw) : '';
+    el.pfTax.value = row && row.taxKrw ? C.fmtInt(row.taxKrw) : '';
+    el.pfMemo.value = row ? row.memo : '';
+    el.pfDelete.hidden = !row;
+    el.pfError.hidden = true;
+    updatePnlPreview();
+    openModal(el.pnlModal, row ? null : '#pf-usd');
+  }
+
+  function updatePnlPreview() {
+    var usd = C.toNumber(el.pfUsd.value);
+    var krw = C.toNumber(el.pfKrw.value);
+    var fx = (state.data.realizedMeta && state.data.realizedMeta.fx) || 0;
+    if (!usd && !krw) {
+      el.pnlLive.textContent = '—';
+      el.pfPreview.textContent = fx
+        ? '달러만 넣으면 기준환율 ' + C.fmtRate(fx) + '원으로 원화를 계산해요.'
+        : '달러와 원화를 함께 적으면 그대로 저장해요.';
+      return;
+    }
+    var showed = krw;
+    if (!showed && usd && fx) showed = Math.round(usd * fx);
+    el.pnlLive.textContent = C.fmtUsd(usd) + ' · ' + wonText(showed);
+    el.pfPreview.innerHTML = '<b>' + C.fmtUsd(usd) + '</b> · <b>' + wonText(showed) + '</b>'
+      + (krw ? '' : ' <span class="preview-note">(기준환율로 계산)</span>');
+  }
+
+  function pnlError(m) { el.pfError.textContent = m; el.pfError.hidden = false; }
+
+  function savePnl() {
+    el.pfError.hidden = true;
+    var meta = state.data.realizedMeta || {};
+    var month = C.monthOf(el.pfMonth.value);
+    if (!month) return pnlError('기준 월을 골라 주세요.');
+    var usd = C.toNumber(el.pfUsd.value);
+    var krw = C.toNumber(el.pfKrw.value);
+    var tax = C.toNumber(el.pfTax.value);
+    if (!krw && usd && meta.fx) krw = Math.round(usd * meta.fx);
+    if (!usd && !krw && !tax) return pnlError('실현손익이나 양도세를 넣어 주세요.');
+
+    var existing = state.pnlEditId
+      ? state.data.realizedPnl.filter(function (x) { return x.id === state.pnlEditId; })[0]
+      : null;
+    var other = state.data.realizedPnl.filter(function (x) {
+      return x.month === month && (!existing || x.id !== existing.id);
+    })[0];
+    if (other) return pnlError(C.monthLabelKo(month) + ' 기록이 이미 있어요. 그 달을 눌러 고쳐 주세요.');
+
+    var item = C.normalizePnl({
+      id: existing ? existing.id : C.newId('p'),
+      month: month,
+      usd: usd,
+      krw: krw,
+      taxKrw: tax,
+      memo: el.pfMemo.value.trim(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString()
+    });
+    if (!item) return pnlError('내용을 확인해 주세요.');
+    if (existing) {
+      state.data.realizedPnl = state.data.realizedPnl.map(function (x) { return x.id === item.id ? item : x; });
+    } else {
+      state.data.realizedPnl.push(item);
+    }
+    commit();
+    closeModal(el.pnlModal);
+    toast(existing ? '실현손익을 고쳤어요.' : C.monthLabelKo(month) + ' 실현손익을 저장했어요.');
+  }
+
+  async function deletePnl() {
+    if (!state.pnlEditId) return;
+    var row = state.data.realizedPnl.filter(function (x) { return x.id === state.pnlEditId; })[0];
+    var ok = await askConfirm({
+      title: '이 달 기록을 삭제할까요?',
+      message: (row ? C.monthLabelKo(row.month) + ' 실현손익을 삭제해요. 연도 합계와 그래프에서도 빠져요.' : '삭제하면 그래프와 합계에서 빠져요.'),
+      okText: '삭제'
+    });
+    if (!ok) return;
+    var id = state.pnlEditId;
+    state.data.realizedPnl = state.data.realizedPnl.filter(function (x) { return x.id !== id; });
+    state.data.deleted.realizedPnl[id] = new Date().toISOString();
+    state.pnlEditId = null;
+    commit();
+    closeModal(el.pnlModal);
+    toast('실현손익을 삭제했어요.');
+  }
+
+  function openPnlYear(year) {
+    state.pnlTaxYear = String(year || '');
+    var rec = C.pnlYearRecord(state.data, state.pnlTaxYear);
+    el.pytTitle.textContent = state.pnlTaxYear + '년 세금';
+    el.pytUsd.value = rec && rec.taxUsd ? String(rec.taxUsd) : '';
+    el.pytKrw.value = rec && rec.taxKrw ? C.fmtInt(rec.taxKrw) : '';
+    el.pytError.hidden = true;
+    openModal(el.pnlYearModal, '#pyt-krw');
+  }
+
+  function pnlYearError(m) { el.pytError.textContent = m; el.pytError.hidden = false; }
+
+  function savePnlYear() {
+    el.pytError.hidden = true;
+    var year = state.pnlTaxYear;
+    if (!year) return;
+    var meta = state.data.realizedMeta || {};
+    var usd = C.toNumber(el.pytUsd.value);
+    var krw = C.toNumber(el.pytKrw.value);
+    if (!krw && usd && meta.fx) krw = Math.round(usd * meta.fx);
+
+    var live = null;
+    C.pnlSummary(state.data).forEach(function (y) { if (y.year === year) live = y; });
+    var rec = C.pnlYearRecord(state.data, year);
+    var sumUsd = live ? live.sumUsd : (rec ? rec.sumUsd : 0);
+    var sumKrw = live ? live.sumKrw : (rec ? rec.sumKrw : 0);
+    var netUsd = C.round(sumUsd - usd, 2);
+    var item = C.normalizePnlYear({
+      year: year,
+      sumUsd: sumUsd,
+      sumKrw: sumKrw,
+      taxUsd: usd,
+      taxKrw: krw,
+      netUsd: netUsd,
+      netKrw: meta.fx ? Math.round(netUsd * meta.fx) : Math.round(sumKrw - krw),
+      refTaxKrw: rec ? rec.refTaxKrw : 0,
+      refGrossKrw: rec ? rec.refGrossKrw : 0,
+      refNetKrw: rec ? rec.refNetKrw : 0,
+      updatedAt: new Date().toISOString()
+    });
+    if (!item) return pnlYearError('연도를 확인해 주세요.');
+    var found = false;
+    state.data.realizedYears = state.data.realizedYears.map(function (x) {
+      if (String(x.year) === item.year) { found = true; return item; }
+      return x;
+    });
+    if (!found) state.data.realizedYears.push(item);
+    commit();
+    closeModal(el.pnlYearModal);
+    toast(year + '년 세금을 저장했어요.');
   }
 
   /* ---------------- 스냅샷 모달 ---------------- */
@@ -1618,6 +1933,38 @@
     el.cfSave.addEventListener('click', saveCash);
     el.cfDelete.addEventListener('click', deleteCash);
 
+    /* 실현손익 */
+    el.pnlTable.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pnl]');
+      if (!b) return;
+      openPnl(b.getAttribute('data-pnl'));
+    });
+    el.pnlTable.addEventListener('toggle', function (e) {
+      var d = e.target;
+      if (!d || d.tagName !== 'DETAILS' || !d.hasAttribute('data-y')) return;
+      state.pnlOpen[d.getAttribute('data-y')] = d.open;
+    }, true);
+    el.pnlBars.addEventListener('click', function (e) {
+      var g = e.target.closest('.pnl-bar');
+      if (!g) return;
+      openPnl(null, g.getAttribute('data-month'));
+    });
+    el.pnlCards.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-year]');
+      if (!b) return;
+      openPnlYear(b.getAttribute('data-year'));
+    });
+    el.btnPnl.addEventListener('click', function () { openPnl(); });
+    el.pnlClose.addEventListener('click', function () { closeModal(el.pnlModal); });
+    el.pnlModal.addEventListener('click', function (e) { if (e.target === el.pnlModal) closeModal(el.pnlModal); });
+    el.pfUsd.addEventListener('input', updatePnlPreview);
+    el.pfKrw.addEventListener('input', updatePnlPreview);
+    el.pfSave.addEventListener('click', savePnl);
+    el.pfDelete.addEventListener('click', deletePnl);
+    el.pytCancel.addEventListener('click', function () { closeModal(el.pnlYearModal); });
+    el.pnlYearModal.addEventListener('click', function (e) { if (e.target === el.pnlYearModal) closeModal(el.pnlYearModal); });
+    el.pytSave.addEventListener('click', savePnlYear);
+
     /* 스냅샷 모달 */
     el.snapClose.addEventListener('click', function () { closeModal(el.snapshotModal); });
     el.snapshotModal.addEventListener('click', function (e) { if (e.target === el.snapshotModal) closeModal(el.snapshotModal); });
@@ -1765,7 +2112,7 @@
       setupBtn: 'setup-btn', setupError: 'setup-error', setupBack: 'setup-back',
       app: 'app', summary: 'summary', btnSync: 'btn-sync', syncDot: 'sync-dot',
       btnSettings: 'btn-settings', btnLock: 'btn-lock', accountChips: 'account-chips', tabs: 'tabs',
-      viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash',
+      viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash', viewPnl: 'view-pnl',
       heroCard: 'hero-card', heroAsOf: 'hero-asof', heroTotal: 'hero-total', heroDeposit: 'hero-deposit',
       heroPl: 'hero-pl', heroPct: 'hero-pct', heroNote: 'hero-note',
       legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
@@ -1774,6 +2121,14 @@
       tradeSub: 'trade-sub', btnTrade: 'btn-trade', tradeList: 'trade-list',
       cashMonth: 'cash-month', cashTotal: 'cash-total', btnCash: 'btn-cash',
       cashBars: 'cash-bars', cashSub: 'cash-sub', cashList: 'cash-list',
+      pnlTotal: 'pnl-total', pnlAsOf: 'pnl-asof', pnlYearLabel: 'pnl-year-label', pnlYearNet: 'pnl-year-net',
+      pnlTaxSum: 'pnl-tax-sum', pnlNote: 'pnl-note', pnlCards: 'pnl-cards', pnlBars: 'pnl-bars',
+      pnlSub: 'pnl-sub', pnlTable: 'pnl-table', btnPnl: 'btn-pnl',
+      pnlModal: 'pnl-modal', pnlTitle: 'pnl-title', pnlLive: 'pnl-live', pnlClose: 'pnl-close', pnlForm: 'pnl-form',
+      pfMonth: 'pf-month', pfUsd: 'pf-usd', pfKrw: 'pf-krw', pfTax: 'pf-tax', pfMemo: 'pf-memo',
+      pfPreview: 'pf-preview', pfError: 'pf-error', pfDelete: 'pf-delete', pfSave: 'pf-save',
+      pnlYearModal: 'pnl-year-modal', pytTitle: 'pyt-title', pytUsd: 'pyt-usd', pytKrw: 'pyt-krw',
+      pytError: 'pyt-error', pytCancel: 'pyt-cancel', pytSave: 'pyt-save',
       tradeModal: 'trade-modal', tradeTitle: 'trade-title', tradeClose: 'trade-close', tradeForm: 'trade-form',
       tfAccounts: 'tf-accounts', tfSide: 'tf-side', tfCurrency: 'tf-currency', tfDate: 'tf-date',
       tfFxField: 'tf-fx-field', tfFx: 'tf-fx', tfName: 'tf-name', tfSymbol: 'tf-symbol',
