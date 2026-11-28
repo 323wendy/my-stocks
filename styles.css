@@ -1394,7 +1394,8 @@ h1 {
   .tab { font-size: 15px; gap: 5px; letter-spacing: -.3px; }
   .tab-emoji { font-size: 15px; }
   .pnl-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sector-donut-wrap { margin: 0; }
+  .sector-donut-wrap { margin: 0; width: 168px; }
+  .sector-donut { width: 168px; height: 168px; }
 }
 
 .sheet.full { max-height: 94dvh; }
