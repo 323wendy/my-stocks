@@ -759,9 +759,9 @@
 
     var notes = ['환율 1달러 ' + C.fmtRate(v.fx) + '원 적용'];
     if (!v.missing.length) {
-      notes[0] += ' · 보유 ' + v.symbols + '종목 모두 현재가 반영';
+      notes[0] += ' · 보유 ' + v.symbols + '종목 모두 현재가 반영.';
     } else {
-      notes[0] += ' · 보유 ' + v.symbols + '종목 중 ' + v.pricedSymbols + '종목만 현재가 반영';
+      notes[0] += ' · 보유 ' + v.symbols + '종목 중 ' + v.pricedSymbols + '종목만 현재가 반영.';
       notes.push('시세를 못 받은 ' + v.missing.length + '종목(' + v.missing.slice(0, 3).join(', ') + (v.missing.length > 3 ? ' 외' : '') + ')은 매수금액으로 계산했어요.');
     }
     if (v.month) notes.push('예수금은 ' + C.monthLabelKo(v.month) + ' 스냅샷 기준이에요.');
