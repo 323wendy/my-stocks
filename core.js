@@ -804,6 +804,7 @@
       g.sumKrw = unchanged && rec.sumKrw ? rec.sumKrw : calcKrw;
       g.taxUsd = rec ? rec.taxUsd : 0;
       g.taxKrw = rec ? rec.taxKrw : 0;
+      g.hasTax = !!rec;
       g.netUsd = round(g.sumUsd - g.taxUsd, 2);
       if (unchanged && typeof rec.netKrw === 'number') g.netKrw = rec.netKrw;
       else g.netKrw = fx ? Math.round(g.netUsd * fx) : Math.round(g.sumKrw - g.taxKrw);

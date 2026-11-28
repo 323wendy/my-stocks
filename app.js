@@ -1167,7 +1167,7 @@
       cards += '<button type="button" class="pnl-card" data-year="' + y.year + '" aria-label="' + y.year + '년 세금 고치기">'
         + '<span class="pnl-card-year">' + y.year + '<i>' + (y.count ? y.count + '개월' : '') + '</i></span>'
         + '<b class="pnl-card-sum ' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</b>'
-        + '<span class="pnl-card-line"><span>세금</span><i>' + (y.taxKrw ? wonText(y.taxKrw) : '—') + '</i></span>'
+        + '<span class="pnl-card-line"><span>세금</span><i>' + (y.hasTax ? wonText(y.taxKrw) : '—') + '</i></span>'
         + '<span class="pnl-card-line"><span>실수입</span><i class="' + tone(y.netKrw) + '">' + (y.count || y.taxKrw ? signedWon(y.netKrw) : '—') + '</i></span>'
         + '</button>';
     });
@@ -1181,7 +1181,7 @@
         + '<summary>'
         + '<span class="pnl-y">' + y.year + '</span>'
         + '<span class="pnl-y-sum ' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</span>'
-        + '<span class="pnl-y-sub">세금 ' + (y.taxKrw ? wonText(y.taxKrw) : '—') + ' · 실수입 ' + signedWon(y.netKrw) + '</span>'
+        + '<span class="pnl-y-sub">세금 ' + (y.hasTax ? wonText(y.taxKrw) : '—') + ' · 실수입 ' + signedWon(y.netKrw) + '</span>'
         + '</summary>'
         + '<div class="pnl-rows">';
       y.months.forEach(function (r) {
@@ -1196,7 +1196,7 @@
       html += '</div>'
         + '<div class="pnl-foot">'
         + '<div><span>세전</span><b class="' + tone(y.sumKrw) + '">' + signedWon(y.sumKrw) + '</b></div>'
-        + '<div><span>세금</span><b>' + (y.taxKrw ? wonText(y.taxKrw) : '—') + '</b></div>'
+        + '<div><span>세금</span><b>' + (y.hasTax ? wonText(y.taxKrw) : '—') + '</b></div>'
         + '<div><span>실수입</span><b class="' + tone(y.netKrw) + '">' + signedWon(y.netKrw) + '</b></div>'
         + '</div>';
       if (y.refTaxKrw || y.refGrossKrw || y.refNetKrw) {
