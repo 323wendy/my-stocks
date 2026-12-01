@@ -1,6 +1,6 @@
 /* 나만의 주식 기록 — 오프라인 캐시
    앱 껍데기만 저장하고, 암호문(data/stocks.enc.json)은 항상 새로 확인합니다. */
-const CACHE = 'stocks-v14';
+const CACHE = 'stocks-v15';
 const SHELL = [
   './',
   './index.html',

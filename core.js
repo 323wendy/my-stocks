@@ -1093,10 +1093,11 @@
     return fmtInt(v) + '원';
   }
 
+  /* 소수점(더모으기) 수량은 6자리까지 그대로 보여 줍니다. 0.210405 → "0.210405" */
   function fmtQty(n) {
     var v = Number(n) || 0;
-    var digits = Math.abs(v - Math.round(v)) > 0.0001 ? 2 : 0;
-    return v.toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: 2 });
+    var fractional = Math.abs(v - Math.round(v)) > 0.0000001;
+    return v.toLocaleString('ko-KR', { minimumFractionDigits: 0, maximumFractionDigits: fractional ? 6 : 0 });
   }
 
   function fmtRate(n) {
