@@ -1179,9 +1179,16 @@
     order.forEach(function (m) {
       var items = groups[m];
       var buySum = 0;
-      items.forEach(function (t) { if (t.side === 'buy') buySum += t.price * t.qty * (t.currency === 'USD' ? t.fx : 1); });
+      var sellSum = 0;
+      items.forEach(function (t) {
+        var v = t.price * t.qty * (t.currency === 'USD' ? t.fx : 1);
+        if (t.side === 'buy') buySum += v; else sellSum += v;
+      });
+      var sums = [];
+      if (buySum || !sellSum) sums.push('매수 ' + C.fmtCompactWon(buySum));
+      if (sellSum) sums.push('매도 ' + C.fmtCompactWon(sellSum));
       html += '<div class="record-month"><span>' + C.monthLabelKo(m) + ' · ' + items.length + '건</span>'
-        + '<span class="sum">매수 ' + C.fmtCompactWon(buySum) + '</span></div>';
+        + '<span class="sum">' + sums.join(' · ') + '</span></div>';
 
       items.forEach(function (t) {
         var native = t.price * t.qty;
