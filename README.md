@@ -6,7 +6,7 @@
 
 - 주소: https://323wendy.github.io/my-stocks/
 - 계좌: 메리츠 · 키움 · 삼성 · ISA · IRP · 연금저축 (설정에서 추가 가능)
-- 화면: 📊 자산 / 💹 매매·보유 / 💵 입출금
+- 화면: 📊 자산 / 💹 매매·보유 / 💵 입출금 / 📈 실현손익 / 💱 환전
 
 ## 쓰는 법
 
@@ -15,8 +15,10 @@
    달마다 남기면 총자본과 누적 순입금을 겹친 그래프가 그려집니다.
 3. **매매·보유 탭**에서 `+ 매매`로 매수·매도를 남기면 보유 종목과 평균 매수단가가 자동으로 계산됩니다.
 4. **입출금 탭**에서 `+ 입출금`으로 그달 넣은 돈(+), 뺀 돈(−)을 남깁니다.
-5. 폰과 PC를 함께 쓰려면 `☁️` 버튼에서 GitHub 토큰을 한 번 연결합니다.
-6. 탭 위의 **🔄 현재가 새로고침**을 누르면 보유 종목의 최신 시세와 달러 환율을 받아
+5. **환전 탭**에서 `+ 환전`으로 원화↔달러 환전을 남깁니다. 원화·달러·적용 환율 중 두 칸만 넣으면
+   나머지가 자동으로 계산되고, 위에 순 환전 달러·순 투입 원화·평균 환전 환율이 나옵니다.
+6. 폰과 PC를 함께 쓰려면 `☁️` 버튼에서 GitHub 토큰을 한 번 연결합니다.
+7. 탭 위의 **🔄 현재가 새로고침**을 누르면 보유 종목의 최신 시세와 달러 환율을 받아
    평가금액·평가손익·분야별 비중을 현재가 기준으로 다시 계산합니다(조회 시각이 함께 표시됩니다).
 
 기록은 바뀔 때마다 암호화되어 `data/stocks.enc.json`에 저장되고, 토큰을 연결하면 GitHub에도 바로 올라갑니다.
@@ -72,9 +74,9 @@ cd /workspace/my-stocks
 # 1) 현재 암호문을 평문으로 (저장소 밖)
 MY_STOCKS_PIN=**** python3 scripts/decrypt_data.py --out /workspace/tmp/stocks.json
 
-# 2) stocks.json 을 고칩니다 (trades / cashflows / snapshots)
+# 2) stocks.json 을 고칩니다 (trades / cashflows / exchanges / snapshots)
 #    - 새 항목에는 id, createdAt, updatedAt 을 넣습니다.
-#    - 지운 항목은 deleted.{trades|cashflows|snapshots} 에 시각을 남깁니다.
+#    - 지운 항목은 deleted.{trades|cashflows|exchanges|snapshots} 에 시각을 남깁니다.
 
 # 3) 같은 salt로 다시 암호화 (다른 기기의 열쇠를 깨지 않음)
 MY_STOCKS_PIN=**** python3 scripts/encrypt_data.py \
@@ -107,16 +109,22 @@ rm /workspace/tmp/stocks.json
     { "id": "...", "date": "2026-11-01", "account": "메리츠",
       "type": "deposit", "amount": 2000000, "memo": "11월 적립" }
   ],
+  "exchanges": [
+    { "id": "...", "date": "2026-12-01", "account": "메리츠",
+      "direction": "krw_to_usd", "krwAmount": 1390000, "usdAmount": 1000,
+      "rate": 1390, "memo": "12월 환전" }
+  ],
   "snapshots": [
     { "month": "2026-11", "mode": "accounts",
       "accounts": { "메리츠": { "value": 204000000, "cash": 16000000 } },
       "total": 360700000, "cash": 23000000, "memo": "11월 말" }
   ],
-  "deleted": { "trades": {}, "cashflows": {}, "snapshots": {} }
+  "deleted": { "trades": {}, "cashflows": {}, "exchanges": {}, "snapshots": {} }
 }
 ```
 
 - `side`: `buy` | `sell` · `type`: `deposit` | `withdraw`
+- `direction`: `krw_to_usd`(원→달러) | `usd_to_krw`(달러→원) · 환전은 `krwAmount`·`usdAmount`·`rate` 중 둘만 있으면 나머지를 계산합니다.
 - `currency`: `KRW` | `USD` (USD면 `fx` = 원/달러)
 - `snapshot.mode`: `accounts`(계좌별) | `total`(총액만)
 - `total`은 `평가금 + 현금`입니다.
@@ -124,7 +132,7 @@ rm /workspace/tmp/stocks.json
 ## 배포
 
 GitHub Pages: `main` 브랜치 루트. `.nojekyll` 포함.
-`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(지금은 `stocks-v14`)을 올려야
+`app.js`·`styles.css`를 고쳐 올릴 때는 `sw.js`의 `CACHE` 이름(지금은 `stocks-v17`)을 올려야
 이미 설치된 폰이 새 파일을 받습니다.
 
 ## 알아 둘 점

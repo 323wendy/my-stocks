@@ -42,6 +42,8 @@
   var DEFAULT_FX = 1380;          /* 달러/원 기본 환율 (설정에서 바꿀 수 있어요) */
   var SIDES = { BUY: 'buy', SELL: 'sell' };
   var CASH = { IN: 'deposit', OUT: 'withdraw' };
+  /* 환전 방향: 원화→달러(krw_to_usd) · 달러→원화(usd_to_krw) */
+  var FX_DIR = { TO_USD: 'krw_to_usd', TO_KRW: 'usd_to_krw' };
 
   /* ---------------- 작은 도우미 ---------------- */
 
@@ -207,6 +209,12 @@
     return CASH.IN;
   }
 
+  function normalizeDirection(v) {
+    var s = str(v).toLowerCase();
+    if (/usd_to_krw|달러\s*[-→>]*\s*원|sell|매도|팔|달러매도/.test(s)) return FX_DIR.TO_KRW;
+    return FX_DIR.TO_USD;
+  }
+
   function normalizeCurrency(v) {
     var s = str(v).toUpperCase();
     if (/USD|달러|\$/.test(s)) return 'USD';
@@ -258,6 +266,34 @@
       account: account,
       type: normalizeCashType(firstOf(raw, ['type', '구분', 'kind'])),
       amount: amount,
+      memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
+      createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
+      updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
+    };
+  }
+
+  /* 환전 한 건. 원화·달러·환율 중 둘만 있어도 나머지를 계산해 채웁니다. */
+  function normalizeExchange(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var date = toDate(firstOf(raw, ['date', '날짜', '환전일']));
+    var account = str(firstOf(raw, ['account', '계좌']));
+    var krw = Math.round(toNumber(firstOf(raw, ['krwAmount', 'krw', '원화', 'amountKrw'])));
+    var usd = round(toNumber(firstOf(raw, ['usdAmount', 'usd', '달러', 'amountUsd'])), 2);
+    var rate = round(toNumber(firstOf(raw, ['rate', 'fx', '환율', 'exchangeRate'])), 2);
+    if (!date || !account) return null;
+    if (!rate && krw > 0 && usd > 0) rate = round(krw / usd, 2);
+    if (!usd && krw > 0 && rate > 0) usd = round(krw / rate, 2);
+    if (!krw && usd > 0 && rate > 0) krw = Math.round(usd * rate);
+    if (!(krw > 0 && usd > 0)) return null;
+    if (!(rate > 0)) rate = round(krw / usd, 2);
+    return {
+      id: str(firstOf(raw, ['id', '_id', 'key'])) || newId('x'),
+      date: date,
+      account: account,
+      direction: normalizeDirection(firstOf(raw, ['direction', 'dir', '방향', '구분'])),
+      krwAmount: krw,
+      usdAmount: usd,
+      rate: rate,
       memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
       createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
       updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
@@ -422,12 +458,13 @@
       settings: { usdRate: DEFAULT_FX },
       trades: [],
       cashflows: [],
+      exchanges: [],
       snapshots: [],
       realizedPnl: [],
       realizedYears: [],
       realizedMeta: normalizePnlMeta(null),
       sectors: {},
-      deleted: { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
+      deleted: { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
     };
   }
 
@@ -447,9 +484,9 @@
   }
 
   function normalizeDeleted(raw) {
-    var out = { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
+    var out = { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
     raw = raw && typeof raw === 'object' ? raw : {};
-    ['trades', 'cashflows', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
+    ['trades', 'cashflows', 'exchanges', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var src = raw[k];
       if (Array.isArray(src)) {
         src.forEach(function (id) { if (id) out[k][str(id)] = new Date().toISOString(); });
@@ -481,9 +518,18 @@
       seenC[item.id] = true;
       cashflows.push(item);
     });
+    var exchanges = [];
+    var seenX = {};
+    (Array.isArray(raw.exchanges) ? raw.exchanges : []).forEach(function (x) {
+      var item = normalizeExchange(x);
+      if (!item || seenX[item.id]) return;
+      seenX[item.id] = true;
+      exchanges.push(item);
+    });
     var accountNames = [];
     trades.forEach(function (t) { accountNames.push(t.account); });
     cashflows.forEach(function (c) { accountNames.push(c.account); });
+    exchanges.forEach(function (x) { accountNames.push(x.account); });
     var snapshots = [];
     var seenS = {};
     (Array.isArray(raw.snapshots) ? raw.snapshots : []).forEach(function (s) {
@@ -525,6 +571,7 @@
       settings: settings,
       trades: trades,
       cashflows: cashflows,
+      exchanges: exchanges,
       snapshots: snapshots,
       realizedPnl: realizedPnl,
       realizedYears: realizedYears,
@@ -719,6 +766,49 @@
   }
 
   /* ---------------- 현금 입출금 ---------------- */
+
+  /* ---------------- 환전 ---------------- */
+
+  function exchangesOf(data, account) {
+    var list = (data && data.exchanges) || [];
+    if (account && account !== ALL) list = list.filter(function (x) { return inFilter(x.account, account); });
+    return list.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      var ta = timeOf(a), tb = timeOf(b);
+      if (ta !== tb) return tb - ta;
+      return String(a.id) < String(b.id) ? 1 : -1;
+    });
+  }
+
+  /* 원→달러로 산 달러·원화, 달러→원으로 판 달러·원화, 순 환전 달러·순 투입 원화,
+     평균 환전 환율(원→달러 매수 총 원화 ÷ 총 달러). */
+  function exchangeSummary(data, account) {
+    var out = {
+      count: 0, buys: 0, sells: 0,
+      buyUsd: 0, buyKrw: 0, sellUsd: 0, sellKrw: 0,
+      netUsd: 0, netKrw: 0, avgRate: 0
+    };
+    exchangesOf(data, account).forEach(function (x) {
+      out.count += 1;
+      if (x.direction === FX_DIR.TO_KRW) {
+        out.sells += 1;
+        out.sellUsd += x.usdAmount;
+        out.sellKrw += x.krwAmount;
+      } else {
+        out.buys += 1;
+        out.buyUsd += x.usdAmount;
+        out.buyKrw += x.krwAmount;
+      }
+    });
+    out.buyUsd = round(out.buyUsd, 2);
+    out.sellUsd = round(out.sellUsd, 2);
+    out.buyKrw = Math.round(out.buyKrw);
+    out.sellKrw = Math.round(out.sellKrw);
+    out.netUsd = round(out.buyUsd - out.sellUsd, 2);
+    out.netKrw = out.buyKrw - out.sellKrw;
+    out.avgRate = out.buyUsd > 0 ? round(out.buyKrw / out.buyUsd, 2) : 0;
+    return out;
+  }
 
   function cashflowsOf(data, account) {
     var list = (data && data.cashflows) || [];
@@ -952,8 +1042,8 @@
     /* 설정은 이 기기 값을 우선합니다. */
     out.settings = { usdRate: x.settings.usdRate || y.settings.usdRate };
 
-    out.deleted = { trades: {}, cashflows: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
-    ['trades', 'cashflows', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
+    out.deleted = { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
+    ['trades', 'cashflows', 'exchanges', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var all = {};
       [x.deleted[k], y.deleted[k]].forEach(function (m) {
         Object.keys(m || {}).forEach(function (id) {
@@ -984,6 +1074,7 @@
 
     out.trades = mergeList('trades', function (t) { return t.id; });
     out.cashflows = mergeList('cashflows', function (c) { return c.id; });
+    out.exchanges = mergeList('exchanges', function (x) { return x.id; });
     out.snapshots = mergeList('snapshots', function (s) { return s.month; })
       .sort(function (a, b) { return a.month < b.month ? -1 : 1; });
     out.realizedPnl = mergeList('realizedPnl', function (p) { return p.id; })
@@ -1012,6 +1103,7 @@
       settings: d.settings,
       trades: sortById(d.trades),
       cashflows: sortById(d.cashflows),
+      exchanges: sortById(d.exchanges),
       snapshots: d.snapshots.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
       realizedPnl: d.realizedPnl.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
       realizedYears: d.realizedYears.slice().sort(function (a, b) { return a.year < b.year ? -1 : 1; }),
@@ -1130,6 +1222,7 @@
     DEFAULT_FX: DEFAULT_FX,
     SIDES: SIDES,
     CASH: CASH,
+    FX_DIR: FX_DIR,
     newId: newId,
     toDate: toDate,
     todayISO: todayISO,
@@ -1147,6 +1240,7 @@
     normalizeData: normalizeData,
     normalizeTrade: normalizeTrade,
     normalizeCashflow: normalizeCashflow,
+    normalizeExchange: normalizeExchange,
     normalizeSnapshot: normalizeSnapshot,
     normalizePnl: normalizePnl,
     normalizePnlYear: normalizePnlYear,
@@ -1162,6 +1256,8 @@
     valuate: valuate,
     heldQty: heldQty,
     cashflowsOf: cashflowsOf,
+    exchangesOf: exchangesOf,
+    exchangeSummary: exchangeSummary,
     netDeposits: netDeposits,
     monthlyCashflow: monthlyCashflow,
     snapshotOf: snapshotOf,

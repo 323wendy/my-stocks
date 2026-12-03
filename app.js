@@ -30,6 +30,7 @@
     syncMessage: '',
     tradeEditId: null,
     cashEditId: null,
+    exchangeEditId: null,
     snapMonth: null,
     pnlEditId: null,
     pnlTaxYear: '',
@@ -47,6 +48,7 @@
   var form = {
     trade: { account: '', side: 'buy', currency: 'KRW' },
     cash: { account: '', type: 'deposit' },
+    exchange: { account: '', direction: 'krw_to_usd' },
     snap: { mode: 'accounts' }
   };
 
@@ -506,7 +508,7 @@
   function loadUI() {
     try {
       var d = JSON.parse(root.localStorage.getItem(UI_KEY) || 'null') || {};
-      if (d.view && ['assets', 'trades', 'cash', 'pnl'].indexOf(d.view) >= 0) state.view = d.view;
+      if (d.view && ['assets', 'trades', 'cash', 'pnl', 'exchange'].indexOf(d.view) >= 0) state.view = d.view;
       if (typeof d.account === 'string') state.account = d.account;
       if (d.series && typeof d.series === 'object') {
         state.series.total = d.series.total !== false;
@@ -536,6 +538,7 @@
     renderHoldings();
     renderTrades();
     renderCash();
+    renderExchange();
     renderPnl();
     syncUI();
   }
@@ -549,6 +552,7 @@
     el.viewAssets.hidden = state.view !== 'assets';
     el.viewTrades.hidden = state.view !== 'trades';
     el.viewCash.hidden = state.view !== 'cash';
+    el.viewExchange.hidden = state.view !== 'exchange';
     el.viewPnl.hidden = state.view !== 'pnl';
     if (state.view === 'pnl') scrollPnlToEnd();
   }
@@ -1300,6 +1304,64 @@
     el.cashBars.innerHTML = out;
   }
 
+  /* ---------------- 환전 ---------------- */
+
+  function renderExchange() {
+    var s = C.exchangeSummary(state.data, state.account);
+    var list = C.exchangesOf(state.data, state.account);
+    var who = state.account === C.ALL ? '전체' : state.account;
+
+    if (!s.count) {
+      el.xNetUsd.textContent = '—';
+      el.xNetUsd.className = 'hero-value empty';
+      el.xAsOf.textContent = who + ' · 기록 없음';
+      el.xNetKrw.textContent = '—';
+      el.xNetKrw.className = '';
+      el.xAvgRate.textContent = '—';
+      el.xAvgRate.className = '';
+      el.xNote.textContent = '원→달러, 달러→원 환전을 남기면 순 환전 달러와 평균 환전 환율이 계산돼요.';
+    } else {
+      el.xNetUsd.textContent = C.fmtUsd(s.netUsd);
+      el.xNetUsd.className = 'hero-value ' + tone(s.netUsd);
+      el.xAsOf.textContent = who + ' · ' + s.count + '건';
+      el.xNetKrw.textContent = C.fmtCompactWon(s.netKrw);
+      el.xNetKrw.className = tone(s.netKrw);
+      el.xAvgRate.textContent = s.avgRate ? C.fmtRate(s.avgRate) + '원' : '—';
+      el.xAvgRate.className = '';
+      var notes = [];
+      if (s.buys) notes.push('원→달러 ' + s.buys + '건 ' + C.fmtUsd(s.buyUsd) + ' (' + C.fmtCompactWon(s.buyKrw) + ')');
+      if (s.sells) notes.push('달러→원 ' + s.sells + '건 ' + C.fmtUsd(s.sellUsd) + ' (' + C.fmtCompactWon(s.sellKrw) + ')');
+      if (!s.avgRate) notes.push('원→달러 기록이 없어 평균 환전 환율은 아직 없어요.');
+      el.xNote.textContent = notes.join(' · ');
+    }
+
+    el.xSub.textContent = list.length ? list.length + '건 · 최신순' : '';
+    if (!list.length) {
+      el.xList.innerHTML = '<p class="empty-mini"><b>아직 환전 기록이 없어요</b>‘+ 환전’으로 원화↔달러 환전을 남겨 보세요.</p>';
+      return;
+    }
+
+    el.xList.innerHTML = list.map(function (x) {
+      var toUsd = x.direction !== C.FX_DIR.TO_KRW;
+      var badge = toUsd
+        ? '<span class="badge krw_to_usd">원→달러</span>'
+        : '<span class="badge usd_to_krw">달러→원</span>';
+      return '<div class="xrow">'
+        + '<button type="button" class="xrow-main" data-exchange="' + esc(x.id) + '">'
+        + '<div class="record-title">' + badge + '<b class="x-usd">' + esc(C.fmtUsd(x.usdAmount)) + '</b></div>'
+        + '<div class="record-sub"><span>' + C.dayLabel(x.date) + '</span><span>·</span><span>' + esc(x.account) + '</span>'
+        + '<span>·</span><span>' + C.fmtRate(x.rate) + '원/$</span></div>'
+        + (x.memo ? '<div class="record-memo">' + esc(x.memo) + '</div>' : '')
+        + '</button>'
+        + '<div class="xrow-side">'
+        + '<b class="x-krw">' + esc(C.fmtWon(x.krwAmount)) + '</b>'
+        + '<div class="xrow-actions">'
+        + '<button type="button" data-xedit="' + esc(x.id) + '" aria-label="환전 수정">수정</button>'
+        + '<button type="button" data-xdel="' + esc(x.id) + '" aria-label="환전 삭제">삭제</button>'
+        + '</div></div></div>';
+    }).join('');
+  }
+
   /* ---------------- 실현손익 ---------------- */
 
   function wonText(v) {
@@ -1662,6 +1724,133 @@
     commit();
     closeModal(el.cashModal);
     toast('입출금을 삭제했어요.');
+  }
+
+  /* ---------------- 환전 모달 ---------------- */
+
+  function exchangeValues() {
+    return {
+      krw: Math.round(C.toNumber(el.xfKrw.value)),
+      usd: C.round(C.toNumber(el.xfUsd.value), 2),
+      rate: C.round(C.toNumber(el.xfRate.value), 2)
+    };
+  }
+
+  function openExchange(id) {
+    var x = id ? state.data.exchanges.filter(function (v) { return v.id === id; })[0] : null;
+    state.exchangeEditId = x ? x.id : null;
+    var acc = state.account;
+    if (!acc || acc === C.ALL || state.data.accounts.indexOf(acc) < 0) acc = state.data.accounts[0];
+    form.exchange.account = x ? x.account : acc;
+    form.exchange.direction = x ? x.direction : C.FX_DIR.TO_USD;
+
+    el.xTitle.textContent = x ? '환전 수정' : '환전 추가';
+    el.xfAccounts.innerHTML = chipHTML(state.data.accounts, form.exchange.account, 'acc');
+    setSeg(el.xfDirection, 'data-dir', form.exchange.direction);
+    el.xfDate.value = x ? x.date : C.todayISO();
+    el.xfKrw.value = x ? C.fmtInt(x.krwAmount) : '';
+    el.xfUsd.value = x ? x.usdAmount.toFixed(2) : '';
+    el.xfRate.value = x ? C.fmtRate(x.rate) : C.fmtRate(state.data.settings.usdRate);
+    el.xfMemo.value = x ? x.memo : '';
+    el.xfDelete.hidden = !x;
+    el.xfError.hidden = true;
+    updateExchangePreview();
+    openModal(el.exchangeModal, x ? null : '#xf-krw');
+  }
+
+  /* 마지막으로 고친 칸은 그대로 두고, 나머지 두 칸으로 세 번째 칸을 다시 계산합니다. */
+  function recalcExchange(edited) {
+    var v = exchangeValues();
+    var krw = v.krw, usd = v.usd, rate = v.rate;
+    if (edited === 'rate') {
+      if (rate > 0 && krw > 0) usd = C.round(krw / rate, 2);
+      else if (rate > 0 && usd > 0) krw = Math.round(usd * rate);
+    } else if (krw > 0 && usd > 0) {
+      rate = C.round(krw / usd, 2);
+    } else if (krw > 0 && rate > 0) {
+      usd = C.round(krw / rate, 2);
+    } else if (usd > 0 && rate > 0) {
+      krw = Math.round(usd * rate);
+    }
+    if (edited !== 'usd') el.xfUsd.value = usd > 0 ? usd.toFixed(2) : '';
+    if (edited !== 'krw') el.xfKrw.value = krw > 0 ? String(krw) : '';
+    if (edited !== 'rate') el.xfRate.value = rate > 0 ? rate.toFixed(2) : '';
+    updateExchangePreview();
+  }
+
+  function updateExchangePreview() {
+    var v = exchangeValues();
+    if (!v.krw && !v.usd && !v.rate) {
+      el.xLive.textContent = '—';
+      el.xfPreview.textContent = '원화·달러·환율 중 두 칸만 넣으면 나머지가 자동으로 계산돼요.';
+      return;
+    }
+    var toUsd = form.exchange.direction !== C.FX_DIR.TO_KRW;
+    var dirText = toUsd ? '원→달러' : '달러→원';
+    var krwText = v.krw > 0 ? C.fmtWon(v.krw) : '—';
+    var usdText = v.usd > 0 ? C.fmtUsd(v.usd) : '—';
+    var body = '<b>' + esc(krwText) + '</b> ' + (toUsd ? '→' : '←') + ' <b>' + esc(usdText) + '</b>';
+    if (v.rate > 0) body += ' · 적용 환율 <b>' + esc(C.fmtRate(v.rate)) + '원/$</b>';
+    el.xfPreview.innerHTML = dirText + ' · ' + body;
+    el.xLive.textContent = dirText + ' ' + usdText + ' · ' + krwText;
+  }
+
+  function exchangeError(m) { el.xfError.textContent = m; el.xfError.hidden = false; }
+
+  function saveExchange() {
+    el.xfError.hidden = true;
+    var v = exchangeValues();
+    var filled = (v.krw > 0 ? 1 : 0) + (v.usd > 0 ? 1 : 0) + (v.rate > 0 ? 1 : 0);
+    if (!form.exchange.account) return exchangeError('계좌를 골라 주세요.');
+    if (!el.xfDate.value) return exchangeError('날짜를 넣어 주세요.');
+    if (filled < 2) return exchangeError('원화·달러·환율 중 두 개를 넣어 주세요.');
+
+    var existing = state.exchangeEditId
+      ? state.data.exchanges.filter(function (x) { return x.id === state.exchangeEditId; })[0]
+      : null;
+    var item = C.normalizeExchange({
+      id: state.exchangeEditId || C.newId('x'),
+      date: el.xfDate.value,
+      account: form.exchange.account,
+      direction: form.exchange.direction,
+      krwAmount: v.krw,
+      usdAmount: v.usd,
+      rate: v.rate,
+      memo: el.xfMemo.value.trim(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString()
+    });
+    if (!item) return exchangeError('내용을 확인해 주세요.');
+
+    if (!state.data.exchanges) state.data.exchanges = [];
+    if (existing) {
+      state.data.exchanges = state.data.exchanges.map(function (x) { return x.id === item.id ? item : x; });
+    } else {
+      state.data.exchanges.push(item);
+    }
+    commit();
+    closeModal(el.exchangeModal);
+    toast(existing ? '환전 기록을 고쳤어요.' : '환전을 저장했어요.');
+  }
+
+  async function removeExchange(id) {
+    var x = (state.data.exchanges || []).filter(function (v) { return v.id === id; })[0];
+    if (!x) return;
+    var ok = await askConfirm({
+      title: '환전 기록을 삭제할까요?',
+      message: C.monthLabelKo(x.date.slice(0, 7)) + ' ' + C.dayLabel(x.date) + ' ' + x.account + ' '
+        + (x.direction === C.FX_DIR.TO_KRW ? '달러→원' : '원→달러') + ' ' + C.fmtUsd(x.usdAmount)
+        + ' 기록을 지워요. 순 환전 달러와 평균 환율에서도 빠져요.',
+      okText: '삭제'
+    });
+    if (!ok) return;
+    state.data.exchanges = (state.data.exchanges || []).filter(function (v) { return v.id !== id; });
+    if (!state.data.deleted) state.data.deleted = {};
+    if (!state.data.deleted.exchanges) state.data.deleted.exchanges = {};
+    state.data.deleted.exchanges[id] = new Date().toISOString();
+    if (state.exchangeEditId === id) state.exchangeEditId = null;
+    commit();
+    closeModal(el.exchangeModal);
+    toast('환전 기록을 삭제했어요.');
   }
 
   /* ---------------- 실현손익 모달 ---------------- */
@@ -2224,6 +2413,43 @@
     el.btnTrade.addEventListener('click', function () { openTrade(); });
     el.btnCash.addEventListener('click', function () { openCash(); });
 
+    /* 환전 */
+    el.btnExchange.addEventListener('click', function () { openExchange(); });
+    el.xList.addEventListener('click', function (e) {
+      var del = e.target.closest('[data-xdel]');
+      if (del) { removeExchange(del.getAttribute('data-xdel')); return; }
+      var edit = e.target.closest('[data-xedit]');
+      if (edit) { openExchange(edit.getAttribute('data-xedit')); return; }
+      var row = e.target.closest('[data-exchange]');
+      if (row) openExchange(row.getAttribute('data-exchange'));
+    });
+    el.xClose.addEventListener('click', function () { closeModal(el.exchangeModal); });
+    el.exchangeModal.addEventListener('click', function (e) { if (e.target === el.exchangeModal) closeModal(el.exchangeModal); });
+    el.xfAccounts.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-acc]');
+      if (!b) return;
+      form.exchange.account = state.data.accounts[Number(b.getAttribute('data-acc'))];
+      el.xfAccounts.innerHTML = chipHTML(state.data.accounts, form.exchange.account, 'acc');
+    });
+    el.xfDirection.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-dir]');
+      if (!b) return;
+      form.exchange.direction = b.getAttribute('data-dir');
+      setSeg(el.xfDirection, 'data-dir', form.exchange.direction);
+      updateExchangePreview();
+    });
+    el.xfKrw.addEventListener('input', function () { recalcExchange('krw'); });
+    el.xfUsd.addEventListener('input', function () { recalcExchange('usd'); });
+    el.xfRate.addEventListener('input', function () { recalcExchange('rate'); });
+    [el.xfUsd, el.xfRate].forEach(function (n) {
+      n.addEventListener('focusout', function () {
+        var v = C.toNumber(n.value);
+        if (v > 0) n.value = C.round(v, 2).toFixed(2);
+      });
+    });
+    el.xfSave.addEventListener('click', saveExchange);
+    el.xfDelete.addEventListener('click', function () { if (state.exchangeEditId) removeExchange(state.exchangeEditId); });
+
     /* 매매 모달 */
     el.tradeClose.addEventListener('click', function () { closeModal(el.tradeModal); });
     el.tradeModal.addEventListener('click', function (e) { if (e.target === el.tradeModal) closeModal(el.tradeModal); });
@@ -2454,7 +2680,7 @@
       setupBtn: 'setup-btn', setupError: 'setup-error', setupBack: 'setup-back',
       app: 'app', summary: 'summary', btnSync: 'btn-sync', syncDot: 'sync-dot',
       btnSettings: 'btn-settings', btnLock: 'btn-lock', accountChips: 'account-chips', tabs: 'tabs',
-      viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash', viewPnl: 'view-pnl',
+      viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash', viewExchange: 'view-exchange', viewPnl: 'view-pnl',
       heroCard: 'hero-card', heroAsOf: 'hero-asof', heroTotal: 'hero-total', heroDeposit: 'hero-deposit',
       heroPl: 'hero-pl', heroPct: 'hero-pct', heroNote: 'hero-note',
       legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
@@ -2470,6 +2696,12 @@
       tradeSub: 'trade-sub', btnTrade: 'btn-trade', tradeList: 'trade-list',
       cashMonth: 'cash-month', cashTotal: 'cash-total', btnCash: 'btn-cash',
       cashBars: 'cash-bars', cashSub: 'cash-sub', cashList: 'cash-list',
+      xNetUsd: 'x-net-usd', xAsOf: 'x-asof', xNetKrw: 'x-net-krw', xAvgRate: 'x-avg-rate',
+      xNote: 'x-note', xSub: 'x-sub', xList: 'x-list', btnExchange: 'btn-exchange',
+      exchangeModal: 'exchange-modal', xTitle: 'x-title', xLive: 'x-live', xClose: 'x-close',
+      xfAccounts: 'xf-accounts', xfDirection: 'xf-direction', xfDate: 'xf-date',
+      xfKrw: 'xf-krw', xfUsd: 'xf-usd', xfRate: 'xf-rate', xfPreview: 'xf-preview',
+      xfMemo: 'xf-memo', xfError: 'xf-error', xfDelete: 'xf-delete', xfSave: 'xf-save',
       pnlTotal: 'pnl-total', pnlAsOf: 'pnl-asof', pnlYearLabel: 'pnl-year-label', pnlYearNet: 'pnl-year-net',
       pnlTaxSum: 'pnl-tax-sum', pnlNote: 'pnl-note', pnlCards: 'pnl-cards', pnlBars: 'pnl-bars',
       pnlSub: 'pnl-sub', pnlTable: 'pnl-table', btnPnl: 'btn-pnl',

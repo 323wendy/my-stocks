@@ -154,10 +154,11 @@ def read_password(env_name: str = "MY_STOCKS_PIN") -> str:
 
 
 def summary(payload: dict) -> str:
-    return "계좌 {a}개 · 매매 {t}건 · 입출금 {c}건 · 스냅샷 {s}개 · 실현손익 {p}개월".format(
+    return "계좌 {a}개 · 매매 {t}건 · 입출금 {c}건 · 환전 {x}건 · 스냅샷 {s}개 · 실현손익 {p}개월".format(
         a=len(payload.get("accounts") or []),
         t=len(payload.get("trades") or []),
         c=len(payload.get("cashflows") or []),
+        x=len(payload.get("exchanges") or []),
         s=len(payload.get("snapshots") or []),
         p=len(payload.get("realizedPnl") or []),
     )

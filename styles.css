@@ -368,8 +368,8 @@ h1 {
   top: 6px;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
   padding: 4px;
   margin: 2px 0 0;
   background: rgba(228, 233, 241, .92);
@@ -380,17 +380,19 @@ h1 {
 
 .tab {
   height: 42px;
+  min-width: 0;
+  padding: 0 1px;
   border: 0;
   border-radius: 12px;
   background: none;
   color: #6f7a8b;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
-  letter-spacing: -.4px;
+  letter-spacing: -.5px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
   transition: background .15s ease, color .15s ease;
 }
@@ -399,7 +401,17 @@ h1 {
   color: var(--ink);
   box-shadow: 0 1px 4px rgba(30, 44, 62, .12);
 }
-.tab-emoji { font-size: 14px; }
+.tab-emoji { font-size: 13px; }
+.tab-text {
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+/* 환전 탭까지 다섯 개라 좁은 화면에서는 글자만 남깁니다. */
+@media (max-width: 430px) {
+  .tab-emoji { display: none; }
+  .tab { font-size: 12px; letter-spacing: -.6px; }
+}
 
 /* ---------------- 현재가 새로고침 ---------------- */
 
@@ -1088,6 +1100,69 @@ h1 {
 .record-amount.deposit { color: var(--up); }
 .record-amount.withdraw { color: var(--down); }
 
+/* ---------------- 환전 내역 ---------------- */
+
+.x-list { padding-bottom: 6px; }
+
+.xrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px 10px 4px;
+  border-top: 1px solid var(--line-soft);
+}
+.xrow:first-child { border-top: 0; }
+
+.xrow-main {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.xrow-main:active { opacity: .7; }
+.xrow .x-usd {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xrow .record-memo { margin-top: 2px; }
+
+.xrow-side { text-align: right; }
+.xrow-side .x-krw {
+  display: block;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.xrow-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-top: 2px;
+}
+.xrow-actions button {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -.2px;
+}
+.xrow-actions button:active { background: var(--line); }
+.xrow-actions button[data-xdel] { color: var(--down); }
+
 .badge {
   flex: none;
   display: inline-flex;
@@ -1103,6 +1178,8 @@ h1 {
 .badge.sell { background: var(--rose); color: var(--rose-ink); }
 .badge.deposit { background: var(--mint); color: var(--mint-ink); }
 .badge.withdraw { background: var(--peach); color: var(--peach-ink); }
+.badge.krw_to_usd { background: var(--mint); color: var(--mint-ink); }
+.badge.usd_to_krw { background: var(--peach); color: var(--peach-ink); }
 
 .record-memo {
   grid-column: 1 / -1;
@@ -1483,7 +1560,7 @@ h1 {
 @media (min-width: 620px) {
   .modal { align-items: center; padding: 24px; }
   .sheet { border-radius: 26px; }
-  .tab { font-size: 15px; gap: 5px; letter-spacing: -.3px; }
+  .tab { font-size: 14px; gap: 5px; letter-spacing: -.3px; }
   .tab-emoji { font-size: 15px; }
   .pnl-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .sector-donut-wrap { margin: 0; width: 168px; }
@@ -1912,7 +1989,7 @@ textarea.input { height: auto; padding: 12px 13px; resize: vertical; }
   .hero-meta-item b { font-size: 13.5px; }
   .snap-head, .snap-row { grid-template-columns: 62px 1.1fr 1fr 1.1fr; }
   .snap-cell { font-size: 11.5px; }
-  .tab { font-size: 13.5px; }
+  .tab { font-size: 11.5px; letter-spacing: -.6px; }
   .tab-emoji { display: none; }
 }
 
