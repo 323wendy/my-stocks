@@ -1728,6 +1728,11 @@
 
   /* ---------------- 환전 모달 ---------------- */
 
+  /* 환전 입력에서 사용자가 직접 고친 칸의 순서. 남은 한 칸은 가장 최근에 고친
+     두 칸으로 계산합니다. (예: 원화만 치면 환율로 달러를, 원화·달러를 치면 환율을) */
+  var xTouch = {};
+  var xSeq = 0;
+
   function exchangeValues() {
     return {
       krw: Math.round(C.toNumber(el.xfKrw.value)),
@@ -1739,6 +1744,8 @@
   function openExchange(id) {
     var x = id ? state.data.exchanges.filter(function (v) { return v.id === id; })[0] : null;
     state.exchangeEditId = x ? x.id : null;
+    xTouch = {};
+    xSeq = 0;
     var acc = state.account;
     if (!acc || acc === C.ALL || state.data.accounts.indexOf(acc) < 0) acc = state.data.accounts[0];
     form.exchange.account = x ? x.account : acc;
@@ -1758,23 +1765,41 @@
     openModal(el.exchangeModal, x ? null : '#xf-krw');
   }
 
-  /* 마지막으로 고친 칸은 그대로 두고, 나머지 두 칸으로 세 번째 칸을 다시 계산합니다. */
+  /* 마지막으로 고친 칸은 그대로 두고, 나머지 두 칸 중 덜 최근에 고친 칸을 다시 계산합니다. */
   function recalcExchange(edited) {
+    xSeq += 1;
+    xTouch[edited] = xSeq;
+
     var v = exchangeValues();
-    var krw = v.krw, usd = v.usd, rate = v.rate;
-    if (edited === 'rate') {
-      if (rate > 0 && krw > 0) usd = C.round(krw / rate, 2);
-      else if (rate > 0 && usd > 0) krw = Math.round(usd * rate);
-    } else if (krw > 0 && usd > 0) {
-      rate = C.round(krw / usd, 2);
-    } else if (krw > 0 && rate > 0) {
-      usd = C.round(krw / rate, 2);
-    } else if (usd > 0 && rate > 0) {
-      krw = Math.round(usd * rate);
+    if (!(v[edited] > 0)) { updateExchangePreview(); return; }
+
+    var others = ['krw', 'usd', 'rate'].filter(function (f) { return f !== edited; });
+    var a = others[0];
+    var b = others[1];
+    var derived;
+    if (v[a] > 0 && v[b] > 0) {
+      derived = (xTouch[a] || 0) <= (xTouch[b] || 0) ? a : b;
+    } else if (v[a] > 0) {
+      derived = b;
+    } else if (v[b] > 0) {
+      derived = a;
+    } else {
+      updateExchangePreview();
+      return;
     }
-    if (edited !== 'usd') el.xfUsd.value = usd > 0 ? usd.toFixed(2) : '';
-    if (edited !== 'krw') el.xfKrw.value = krw > 0 ? String(krw) : '';
-    if (edited !== 'rate') el.xfRate.value = rate > 0 ? rate.toFixed(2) : '';
+
+    var src = derived === a ? b : a;
+    var pair = {};
+    pair[edited] = v[edited];
+    pair[src] = v[src];
+    var value = 0;
+    if (derived === 'rate' && pair.krw > 0 && pair.usd > 0) value = C.round(pair.krw / pair.usd, 2);
+    else if (derived === 'usd' && pair.krw > 0 && pair.rate > 0) value = C.round(pair.krw / pair.rate, 2);
+    else if (derived === 'krw' && pair.usd > 0 && pair.rate > 0) value = Math.round(pair.usd * pair.rate);
+
+    if (derived === 'usd') el.xfUsd.value = value > 0 ? value.toFixed(2) : '';
+    else if (derived === 'krw') el.xfKrw.value = value > 0 ? String(value) : '';
+    else if (derived === 'rate') el.xfRate.value = value > 0 ? value.toFixed(2) : '';
     updateExchangePreview();
   }
 
