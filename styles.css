@@ -1606,6 +1606,7 @@ h1 {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.snap-live:empty { display: none; }
 
 .sheet-head .icon-btn {
   width: 34px;

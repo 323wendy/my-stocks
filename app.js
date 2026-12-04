@@ -2083,7 +2083,7 @@
     var v = dividendValues();
     var defaultText = '세전·세금·세후 중 둘만 넣으면 나머지가 자동으로 계산돼요.';
     if (!v.net && !v.gross && !v.tax) {
-      el.dvLive.textContent = '—';
+      el.dvLive.textContent = '';
       el.dvfPreview.textContent = defaultText;
       return;
     }
