@@ -1394,9 +1394,9 @@
         ? '달러 배당 세후 ' + C.fmtUsd(s.netUsd) + ' · 세전 ' + C.fmtUsd(s.grossUsd) + ' · 세금 ' + C.fmtUsd(s.taxUsd)
         : '';
       el.dvYearLabel.textContent = s.year + '년 배당금';
-      el.dvYear.textContent = C.fmtCompactWon(s.yearKrw);
+      el.dvYear.textContent = wonShort(s.yearKrw);
       el.dvYearSub.textContent = s.yearUsd ? C.fmtUsd(s.yearUsd) : '';
-      el.dvMonth.textContent = C.fmtCompactWon(s.monthKrw);
+      el.dvMonth.textContent = wonShort(s.monthKrw);
       el.dvMonthSub.textContent = s.monthUsd ? C.fmtUsd(s.monthUsd) : '';
       var notes = ['배당은 인출하지 않고 예수금에 더해요.'];
       if (s.cashKrw) notes.push('아직 스냅샷에 없는 ' + C.fmtWon(s.cashKrw) + '은 예수금·총자본에 더해 반영했어요.');
@@ -1447,6 +1447,12 @@
       });
     });
     el.dvList.innerHTML = html;
+  }
+
+  /* 작은 금액은 반올림하면 뚜렷이 달라져서 100만원 아래는 그대로 보여 줍니다. */
+  function wonShort(v) {
+    var n = Math.round(Number(v) || 0);
+    return Math.abs(n) >= 1000000 ? C.fmtCompactWon(n) : C.fmtWon(n);
   }
 
   function renderDividendBars(s) {
