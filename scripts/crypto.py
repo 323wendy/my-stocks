@@ -45,7 +45,7 @@ def derive_key(password: str, salt: bytes, iterations: int = ITER) -> bytes:
 
 
 def _count(payload: dict) -> int:
-    return sum(len(payload.get(k) or []) for k in ("trades", "cashflows", "snapshots"))
+    return sum(len(payload.get(k) or []) for k in ("trades", "cashflows", "exchanges", "snapshots"))
 
 
 def encrypt_payload(payload: dict, password: str, iterations: int = ITER, salt: bytes | None = None) -> dict:
@@ -129,6 +129,7 @@ def normalize(payload: dict) -> dict:
         "settings": {"usdRate": fx},
         "trades": list_of("trades"),
         "cashflows": list_of("cashflows"),
+        "exchanges": list_of("exchanges"),
         "snapshots": sorted(list_of("snapshots"), key=lambda s: str(s.get("month", ""))),
         "realizedPnl": sorted(list_of("realizedPnl"), key=lambda r: str(r.get("month", ""))),
         "realizedYears": sorted(list_of("realizedYears"), key=lambda y: str(y.get("year", ""))),
@@ -137,6 +138,7 @@ def normalize(payload: dict) -> dict:
         "deleted": {
             "trades": dict_of("deleted").get("trades") if isinstance(dict_of("deleted").get("trades"), dict) else {},
             "cashflows": dict_of("deleted").get("cashflows") if isinstance(dict_of("deleted").get("cashflows"), dict) else {},
+            "exchanges": dict_of("deleted").get("exchanges") if isinstance(dict_of("deleted").get("exchanges"), dict) else {},
             "snapshots": dict_of("deleted").get("snapshots") if isinstance(dict_of("deleted").get("snapshots"), dict) else {},
             "realizedPnl": dict_of("deleted").get("realizedPnl") if isinstance(dict_of("deleted").get("realizedPnl"), dict) else {},
             "realizedYears": dict_of("deleted").get("realizedYears") if isinstance(dict_of("deleted").get("realizedYears"), dict) else {},
