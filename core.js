@@ -923,12 +923,16 @@
       var krw = toNumber(d.netKrw);
       var usd = d.currency === 'USD' ? toNumber(d.net) : 0;
       out.netKrw += krw;
-      out.grossKrw += d.currency === 'USD' ? Math.round(toNumber(d.gross) * toNumber(d.fx)) : toNumber(d.gross);
-      out.taxKrw += d.currency === 'USD' ? Math.round(toNumber(d.tax) * toNumber(d.fx)) : toNumber(d.tax);
+      if (toNumber(d.tax) > 0) {
+        out.grossKrw += d.currency === 'USD' ? Math.round(toNumber(d.gross) * toNumber(d.fx)) : toNumber(d.gross);
+        out.taxKrw += d.currency === 'USD' ? Math.round(toNumber(d.tax) * toNumber(d.fx)) : toNumber(d.tax);
+      }
       if (d.currency === 'USD') {
         out.netUsd += toNumber(d.net);
-        out.grossUsd += toNumber(d.gross);
-        out.taxUsd += toNumber(d.tax);
+        if (toNumber(d.tax) > 0) {
+          out.grossUsd += toNumber(d.gross);
+          out.taxUsd += toNumber(d.tax);
+        }
         out.usdCount += 1;
       }
       var m = d.date.slice(0, 7);

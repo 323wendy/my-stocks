@@ -1391,7 +1391,7 @@
       el.dvTotal.className = 'hero-value';
       el.dvAsOf.textContent = who + ' · ' + s.count + '건';
       el.dvUsd.textContent = s.usdCount
-        ? '달러 배당 세후 ' + C.fmtUsd(s.netUsd) + ' · 세전 ' + C.fmtUsd(s.grossUsd) + ' · 세금 ' + C.fmtUsd(s.taxUsd)
+        ? '달러 배당 ' + s.usdCount + '건 · 세후 ' + C.fmtUsd(s.netUsd)
         : '';
       el.dvYearLabel.textContent = s.year + '년 배당금';
       el.dvYear.textContent = wonShort(s.yearKrw);
@@ -1432,14 +1432,16 @@
         var title = d.symbol || d.name || '배당';
         var nm = d.symbol && d.name && d.name !== d.symbol && d.name.length <= 14
           ? '<span class="nm">' + esc(d.name) + '</span>' : '';
-        var calc = usd
-          ? '세전 ' + C.fmtUsd(d.gross) + ' · 세금 ' + C.fmtUsd(d.tax)
-          : (d.tax ? '세금 ' + C.fmtWon(d.tax) : '세금 없음');
+        var calc = '';
+        if (d.tax > 0) {
+          calc = usd ? '세전 ' + C.fmtUsd(d.gross) + ' · 세금 ' + C.fmtUsd(d.tax) : '세금 ' + C.fmtWon(d.tax);
+        }
         html += '<button type="button" class="record" data-dv="' + esc(d.id) + '">'
           + '<div class="record-title"><span class="badge dividend">배당</span>'
           + '<span class="sym">' + esc(title) + '</span>' + nm + '</div>'
           + '<div class="record-sub"><span>' + C.dayLabel(d.date) + '</span><span>·</span><span>' + esc(d.account) + '</span>'
-          + '<span>·</span><span>' + calc + '</span></div>'
+          + (calc ? '<span>·</span><span>' + calc + '</span>' : '')
+          + '</div>'
           + '<div class="record-amount dividend">+' + C.fmtInt(d.netKrw) + '원'
           + (usd ? '<span class="sub">' + C.fmtUsd(d.net) + ' · ' + C.fmtRate(d.fx) + '원</span>' : '')
           + '</div>'
