@@ -2764,12 +2764,19 @@
     el.dvfCurrency.addEventListener('click', function (e) {
       var b = e.target.closest('[data-cur]');
       if (!b) return;
-      form.dividend.currency = b.getAttribute('data-cur');
+      var next = b.getAttribute('data-cur');
+      if (next === form.dividend.currency) return;
+      /* 통화를 바꾸면 금액의 단위가 달라지므로 칸을 비우고 다시 적게 합니다. */
+      form.dividend.currency = next;
       setSeg(el.dvfCurrency, 'data-cur', form.dividend.currency);
+      el.dvfGross.value = '';
+      el.dvfTax.value = '';
+      el.dvfNet.value = '';
       el.dvfFxField.hidden = form.dividend.currency !== 'USD';
       if (form.dividend.currency === 'USD' && !C.toNumber(el.dvfFx.value)) {
         el.dvfFx.value = C.fmtRate(state.data.settings.usdRate);
       }
+      el.dvfError.hidden = true;
       updateDividendPreview();
     });
     el.dvfGross.addEventListener('input', function () { recalcDividend('gross'); });
