@@ -1430,7 +1430,8 @@
       items.forEach(function (d) {
         var usd = d.currency === 'USD';
         var title = d.symbol || d.name || '배당';
-        var nm = d.symbol && d.name && d.name !== d.symbol ? '<span class="nm">' + esc(d.name) + '</span>' : '';
+        var nm = d.symbol && d.name && d.name !== d.symbol && d.name.length <= 14
+          ? '<span class="nm">' + esc(d.name) + '</span>' : '';
         var calc = usd
           ? '세전 ' + C.fmtUsd(d.gross) + ' · 세금 ' + C.fmtUsd(d.tax)
           : (d.tax ? '세금 ' + C.fmtWon(d.tax) : '세금 없음');
