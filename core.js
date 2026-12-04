@@ -300,6 +300,59 @@
     };
   }
 
+  /* ---------------- 배당(분배금) ---------------- */
+
+  /* 배당 한 건. 세전·세금·세후 중 둘만 적어도 나머지를 계산합니다.
+     원화 배당은 적은 값이 곧 원화, 달러 배당은 적용 환율(fx)로 원화(netKrw)를 계산합니다.
+     cashIncluded는 그 배당이 이미 스냅샷 예수금에 들어 있다는 표시로,
+     앱이 총자본에 다시 더하지 않게 합니다(2026-12-04 JEPQ처럼 손으로 넣은 경우). */
+  function normalizeDividend(raw, settings) {
+    if (!raw || typeof raw !== 'object') return null;
+    var date = toDate(firstOf(raw, ['date', '날짜', '지급일', 'payDate']));
+    var account = str(firstOf(raw, ['account', '계좌']));
+    if (!date || !account) return null;
+    var currency = normalizeCurrency(firstOf(raw, ['currency', '통화']));
+    var gross = round(toNumber(firstOf(raw, ['gross', 'preTax', '세전', 'grossAmount'])), 2);
+    var tax = round(toNumber(firstOf(raw, ['tax', '세금', 'taxAmount'])), 2);
+    var net = round(toNumber(firstOf(raw, ['net', 'afterTax', '세후', 'netAmount'])), 2);
+    if (tax < 0) tax = 0;
+    if (!(net > 0) && gross > 0) net = round(gross - tax, 2);
+    if (!(gross > 0) && net > 0) gross = round(net + tax, 2);
+    if (!(net > 0)) return null;
+    if (!(gross > 0)) gross = net;
+
+    var fx = round(toNumber(firstOf(raw, ['fx', 'rate', '환율', 'exchangeRate'])), 2);
+    var netKrw = Math.round(toNumber(firstOf(raw, ['netKrw', 'krwKrw', '원화세후'])));
+    if (currency === 'USD') {
+      if (!(fx > 0)) fx = (settings && settings.usdRate) || DEFAULT_FX;
+      if (!netKrw) netKrw = Math.round(net * fx);
+    } else {
+      gross = Math.round(gross);
+      tax = Math.round(tax);
+      net = Math.round(net);
+      fx = 0;
+      netKrw = net;
+    }
+
+    return {
+      id: str(firstOf(raw, ['id', '_id', 'key'])) || newId('d'),
+      date: date,
+      account: account,
+      symbol: str(firstOf(raw, ['symbol', 'ticker', '티커', '종목코드'])).toUpperCase(),
+      name: str(firstOf(raw, ['name', '종목명', '종목'])),
+      currency: currency,
+      gross: gross,
+      tax: tax,
+      net: net,
+      fx: fx,
+      netKrw: netKrw,
+      cashIncluded: firstOf(raw, ['cashIncluded', 'inCash', 'applied']) === true,
+      memo: str(firstOf(raw, ['memo', 'note', '메모', '비고'])),
+      createdAt: str(firstOf(raw, ['createdAt', 'created'])) || new Date().toISOString(),
+      updatedAt: str(firstOf(raw, ['updatedAt', 'modified'])) || new Date().toISOString()
+    };
+  }
+
   function normalizeSnapshot(raw, accounts) {
     if (!raw || typeof raw !== 'object') return null;
     var month = monthOf(firstOf(raw, ['month', '월', 'date']));
@@ -434,7 +487,7 @@
     var snaps = (data && data.snapshots) || [];
     var cash = 0;
     if (snaps.length) {
-      var totals = snapshotTotals(snaps[snaps.length - 1], account);
+      var totals = snapshotTotals(snaps[snaps.length - 1], account, data);
       if (totals) cash = totals.cash || 0;
     }
     if (cash > 0) bucket('현금·단기채').amount += cash;
@@ -459,12 +512,13 @@
       trades: [],
       cashflows: [],
       exchanges: [],
+      dividends: [],
       snapshots: [],
       realizedPnl: [],
       realizedYears: [],
       realizedMeta: normalizePnlMeta(null),
       sectors: {},
-      deleted: { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
+      deleted: { trades: {}, cashflows: {}, exchanges: {}, dividends: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} }
     };
   }
 
@@ -484,9 +538,9 @@
   }
 
   function normalizeDeleted(raw) {
-    var out = { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
+    var out = { trades: {}, cashflows: {}, exchanges: {}, dividends: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
     raw = raw && typeof raw === 'object' ? raw : {};
-    ['trades', 'cashflows', 'exchanges', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
+    ['trades', 'cashflows', 'exchanges', 'dividends', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var src = raw[k];
       if (Array.isArray(src)) {
         src.forEach(function (id) { if (id) out[k][str(id)] = new Date().toISOString(); });
@@ -530,6 +584,15 @@
     trades.forEach(function (t) { accountNames.push(t.account); });
     cashflows.forEach(function (c) { accountNames.push(c.account); });
     exchanges.forEach(function (x) { accountNames.push(x.account); });
+    var dividends = [];
+    var seenD = {};
+    (Array.isArray(raw.dividends) ? raw.dividends : []).forEach(function (d) {
+      var item = normalizeDividend(d, settings);
+      if (!item || seenD[item.id]) return;
+      seenD[item.id] = true;
+      dividends.push(item);
+    });
+    dividends.forEach(function (d) { accountNames.push(d.account); });
     var snapshots = [];
     var seenS = {};
     (Array.isArray(raw.snapshots) ? raw.snapshots : []).forEach(function (s) {
@@ -572,6 +635,7 @@
       trades: trades,
       cashflows: cashflows,
       exchanges: exchanges,
+      dividends: dividends,
       snapshots: snapshots,
       realizedPnl: realizedPnl,
       realizedYears: realizedYears,
@@ -731,7 +795,7 @@
     if (snaps.length) {
       var last = snaps[snaps.length - 1];
       month = last.month;
-      var totals = snapshotTotals(last, account);
+      var totals = snapshotTotals(last, account, data);
       if (totals) cash = totals.cash || 0;
     }
     var stockPl = value - cost;
@@ -810,6 +874,93 @@
     return out;
   }
 
+  /* ---------------- 배당(분배금) ---------------- */
+
+  function dividendsOf(data, account) {
+    var list = (data && data.dividends) || [];
+    if (account && account !== ALL) list = list.filter(function (d) { return inFilter(d.account, account); });
+    return list.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      var ta = timeOf(a), tb = timeOf(b);
+      if (ta !== tb) return tb - ta;
+      return String(a.id) < String(b.id) ? 1 : -1;
+    });
+  }
+
+  /* 아직 스냅샷 예수금에 들어가지 않은 배당 — 가장 최근 스냅샷 달 말일 뒤에
+     지급된, cashIncluded가 아닌 배당의 세후 원화 합계. 이 금액은 예수금과
+     총자본에 더해서 보여 줍니다(배당은 인출하지 않고 예수금으로 들어오니까). */
+  function dividendCashKrw(data, account, snap) {
+    if (!data) return 0;
+    var cut = snap ? monthEnd(snap.month) : '';
+    var sum = 0;
+    ((data && data.dividends) || []).forEach(function (d) {
+      if (!d || d.cashIncluded) return;
+      if (cut && d.date <= cut) return;
+      if (account && account !== ALL && !inFilter(d.account, account)) return;
+      sum += toNumber(d.netKrw);
+    });
+    return Math.round(sum);
+  }
+
+  /* 누적·올해·이번 달 세후 배당금과 월별·연도별 합계 */
+  function dividendStats(data, account) {
+    var list = dividendsOf(data, account);
+    var thisM = thisMonth();
+    var thisY = thisM.slice(0, 4);
+    var snaps = (data && data.snapshots) || [];
+    var out = {
+      count: list.length,
+      netKrw: 0, grossKrw: 0, taxKrw: 0,
+      netUsd: 0, grossUsd: 0, taxUsd: 0, usdCount: 0,
+      year: thisY, yearKrw: 0, yearUsd: 0,
+      month: thisM, monthKrw: 0, monthUsd: 0,
+      cashKrw: dividendCashKrw(data, account, snaps.length ? snaps[snaps.length - 1] : null),
+      byMonth: {}, months: [], years: [], lastDate: ''
+    };
+    var yearMap = {};
+    list.forEach(function (d) {
+      var krw = toNumber(d.netKrw);
+      var usd = d.currency === 'USD' ? toNumber(d.net) : 0;
+      out.netKrw += krw;
+      out.grossKrw += d.currency === 'USD' ? Math.round(toNumber(d.gross) * toNumber(d.fx)) : toNumber(d.gross);
+      out.taxKrw += d.currency === 'USD' ? Math.round(toNumber(d.tax) * toNumber(d.fx)) : toNumber(d.tax);
+      if (d.currency === 'USD') {
+        out.netUsd += toNumber(d.net);
+        out.grossUsd += toNumber(d.gross);
+        out.taxUsd += toNumber(d.tax);
+        out.usdCount += 1;
+      }
+      var m = d.date.slice(0, 7);
+      if (!out.byMonth[m]) {
+        out.byMonth[m] = { month: m, netKrw: 0, netUsd: 0, count: 0 };
+        out.months.push(m);
+      }
+      out.byMonth[m].netKrw += krw;
+      out.byMonth[m].netUsd += usd;
+      out.byMonth[m].count += 1;
+      if (m.slice(0, 4) === thisY) { out.yearKrw += krw; out.yearUsd += usd; }
+      if (m === thisM) { out.monthKrw += krw; out.monthUsd += usd; }
+      if (!out.lastDate || d.date > out.lastDate) out.lastDate = d.date;
+
+      var y = m.slice(0, 4);
+      if (!yearMap[y]) { yearMap[y] = { year: y, count: 0, netKrw: 0, netUsd: 0 }; out.years.push(yearMap[y]); }
+      yearMap[y].count += 1;
+      yearMap[y].netKrw += krw;
+      yearMap[y].netUsd += usd;
+    });
+    out.months.sort();
+    out.years.sort(function (a, b) { return a.year < b.year ? 1 : -1; });
+    out.years.forEach(function (y) { y.netUsd = round(y.netUsd, 2); y.netKrw = Math.round(y.netKrw); });
+    ['netKrw', 'grossKrw', 'taxKrw', 'yearKrw', 'monthKrw'].forEach(function (k) { out[k] = Math.round(out[k]); });
+    ['netUsd', 'grossUsd', 'taxUsd', 'yearUsd', 'monthUsd'].forEach(function (k) { out[k] = round(out[k], 2); });
+    Object.keys(out.byMonth).forEach(function (m) {
+      out.byMonth[m].netKrw = Math.round(out.byMonth[m].netKrw);
+      out.byMonth[m].netUsd = round(out.byMonth[m].netUsd, 2);
+    });
+    return out;
+  }
+
   function cashflowsOf(data, account) {
     var list = (data && data.cashflows) || [];
     if (account && account !== ALL) list = list.filter(function (c) { return inFilter(c.account, account); });
@@ -856,9 +1007,11 @@
     return null;
   }
 
-  /* 계좌별 보기에서 총액만 적어 둔 달은 null (그 달은 계좌별로 나눌 수 없어요). */
-  function snapshotTotals(snap, account) {
+  /* 계좌별 보기에서 총액만 적어 둔 달은 null (그 달은 계좌별로 나눌 수 없어요).
+     data를 넘기면 아직 스냅샷에 없는 배당금을 예수금에 더해 계산합니다. */
+  function snapshotTotals(snap, account, data) {
     if (!snap) return null;
+    var extra = data ? dividendCashKrw(data, account, snap) : 0;
     if (account && account !== ALL) {
       if (snap.mode !== 'accounts') return null;
       var list = accountList(account);
@@ -872,17 +1025,21 @@
         value += a.value || 0;
         cash += a.cash || 0;
       });
-      if (!found) return { value: 0, cash: 0, total: 0 };
-      return { value: value, cash: cash, total: value + cash };
+      if (!found) return { value: 0, cash: extra, total: extra };
+      return { value: value, cash: cash + extra, total: value + cash + extra };
     }
-    return { value: (snap.total || 0) - (snap.cash || 0), cash: snap.cash || 0, total: snap.total || 0 };
+    return {
+      value: (snap.total || 0) - (snap.cash || 0),
+      cash: (snap.cash || 0) + extra,
+      total: (snap.total || 0) + extra
+    };
   }
 
   function series(data, account) {
     var snaps = (data && data.snapshots) || [];
     var rows = [];
     snaps.forEach(function (s) {
-      var totals = snapshotTotals(s, account);
+      var totals = snapshotTotals(s, account, data);
       rows.push({ month: s.month, total: totals ? totals.total : null, cash: totals ? totals.cash : null });
     });
     var prev = null;
@@ -1042,8 +1199,8 @@
     /* 설정은 이 기기 값을 우선합니다. */
     out.settings = { usdRate: x.settings.usdRate || y.settings.usdRate };
 
-    out.deleted = { trades: {}, cashflows: {}, exchanges: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
-    ['trades', 'cashflows', 'exchanges', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
+    out.deleted = { trades: {}, cashflows: {}, exchanges: {}, dividends: {}, snapshots: {}, realizedPnl: {}, realizedYears: {} };
+    ['trades', 'cashflows', 'exchanges', 'dividends', 'snapshots', 'realizedPnl', 'realizedYears'].forEach(function (k) {
       var all = {};
       [x.deleted[k], y.deleted[k]].forEach(function (m) {
         Object.keys(m || {}).forEach(function (id) {
@@ -1075,6 +1232,7 @@
     out.trades = mergeList('trades', function (t) { return t.id; });
     out.cashflows = mergeList('cashflows', function (c) { return c.id; });
     out.exchanges = mergeList('exchanges', function (x) { return x.id; });
+    out.dividends = mergeList('dividends', function (d) { return d.id; });
     out.snapshots = mergeList('snapshots', function (s) { return s.month; })
       .sort(function (a, b) { return a.month < b.month ? -1 : 1; });
     out.realizedPnl = mergeList('realizedPnl', function (p) { return p.id; })
@@ -1104,6 +1262,7 @@
       trades: sortById(d.trades),
       cashflows: sortById(d.cashflows),
       exchanges: sortById(d.exchanges),
+      dividends: sortById(d.dividends),
       snapshots: d.snapshots.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
       realizedPnl: d.realizedPnl.slice().sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
       realizedYears: d.realizedYears.slice().sort(function (a, b) { return a.year < b.year ? -1 : 1; }),
@@ -1241,6 +1400,7 @@
     normalizeTrade: normalizeTrade,
     normalizeCashflow: normalizeCashflow,
     normalizeExchange: normalizeExchange,
+    normalizeDividend: normalizeDividend,
     normalizeSnapshot: normalizeSnapshot,
     normalizePnl: normalizePnl,
     normalizePnlYear: normalizePnlYear,
@@ -1258,6 +1418,9 @@
     cashflowsOf: cashflowsOf,
     exchangesOf: exchangesOf,
     exchangeSummary: exchangeSummary,
+    dividendsOf: dividendsOf,
+    dividendStats: dividendStats,
+    dividendCashKrw: dividendCashKrw,
     netDeposits: netDeposits,
     monthlyCashflow: monthlyCashflow,
     snapshotOf: snapshotOf,

@@ -31,6 +31,7 @@
     tradeEditId: null,
     cashEditId: null,
     exchangeEditId: null,
+    dividendEditId: null,
     snapMonth: null,
     pnlEditId: null,
     pnlTaxYear: '',
@@ -49,6 +50,7 @@
     trade: { account: '', side: 'buy', currency: 'KRW' },
     cash: { account: '', type: 'deposit' },
     exchange: { account: '', direction: 'krw_to_usd' },
+    dividend: { account: '', currency: 'USD' },
     snap: { mode: 'accounts' }
   };
 
@@ -508,7 +510,7 @@
   function loadUI() {
     try {
       var d = JSON.parse(root.localStorage.getItem(UI_KEY) || 'null') || {};
-      if (d.view && ['assets', 'trades', 'cash', 'pnl', 'exchange'].indexOf(d.view) >= 0) state.view = d.view;
+      if (d.view && ['assets', 'trades', 'cash', 'pnl', 'exchange', 'dividend'].indexOf(d.view) >= 0) state.view = d.view;
       if (typeof d.account === 'string') state.account = d.account;
       if (d.series && typeof d.series === 'object') {
         state.series.total = d.series.total !== false;
@@ -539,6 +541,7 @@
     renderTrades();
     renderCash();
     renderExchange();
+    renderDividend();
     renderPnl();
     syncUI();
   }
@@ -553,6 +556,7 @@
     el.viewTrades.hidden = state.view !== 'trades';
     el.viewCash.hidden = state.view !== 'cash';
     el.viewExchange.hidden = state.view !== 'exchange';
+    el.viewDividend.hidden = state.view !== 'dividend';
     el.viewPnl.hidden = state.view !== 'pnl';
     if (state.view === 'pnl') scrollPnlToEnd();
   }
@@ -1362,6 +1366,122 @@
     }).join('');
   }
 
+  /* ---------------- 배당 ---------------- */
+
+  function renderDividend() {
+    var s = C.dividendStats(state.data, state.account);
+    var list = C.dividendsOf(state.data, state.account);
+    var who = state.account === C.ALL ? '전체' : state.account;
+
+    if (!s.count) {
+      el.dvTotal.textContent = '기록 없음';
+      el.dvTotal.className = 'hero-value empty';
+      el.dvAsOf.textContent = who + ' · 기록 없음';
+      el.dvUsd.textContent = '';
+      el.dvYearLabel.textContent = '올해 배당금';
+      el.dvYear.textContent = '—';
+      el.dvYear.className = '';
+      el.dvYearSub.textContent = '';
+      el.dvMonth.textContent = '—';
+      el.dvMonth.className = '';
+      el.dvMonthSub.textContent = '';
+      el.dvNote.textContent = '배당·분배금을 남기면 세후 금액이 예수금에 더해지고, 누적·올해·이번 달 배당금이 여기에 모여요.';
+    } else {
+      el.dvTotal.textContent = C.fmtWon(s.netKrw);
+      el.dvTotal.className = 'hero-value';
+      el.dvAsOf.textContent = who + ' · ' + s.count + '건';
+      el.dvUsd.textContent = s.usdCount
+        ? '달러 배당 세후 ' + C.fmtUsd(s.netUsd) + ' · 세전 ' + C.fmtUsd(s.grossUsd) + ' · 세금 ' + C.fmtUsd(s.taxUsd)
+        : '';
+      el.dvYearLabel.textContent = s.year + '년 배당금';
+      el.dvYear.textContent = C.fmtCompactWon(s.yearKrw);
+      el.dvYearSub.textContent = s.yearUsd ? C.fmtUsd(s.yearUsd) : '';
+      el.dvMonth.textContent = C.fmtCompactWon(s.monthKrw);
+      el.dvMonthSub.textContent = s.monthUsd ? C.fmtUsd(s.monthUsd) : '';
+      var notes = ['배당은 인출하지 않고 예수금에 더해요.'];
+      if (s.cashKrw) notes.push('아직 스냅샷에 없는 ' + C.fmtWon(s.cashKrw) + '은 예수금·총자본에 더해 반영했어요.');
+      notes.push('새 스냅샷을 남기면 그 안에 포함돼요.');
+      el.dvNote.textContent = notes.join(' ');
+    }
+
+    renderDividendBars(s);
+
+    el.dvSub.textContent = list.length ? list.length + '건 · 최신순' : '';
+    if (!list.length) {
+      el.dvList.innerHTML = '<p class="empty-mini"><b>아직 배당 기록이 없어요</b>‘+ 배당’으로 받은 배당·분배금을 남겨 보세요.</p>';
+      return;
+    }
+
+    var groups = {};
+    var order = [];
+    list.forEach(function (d) {
+      var m = d.date.slice(0, 7);
+      if (!groups[m]) { groups[m] = []; order.push(m); }
+      groups[m].push(d);
+    });
+
+    var html = '';
+    order.forEach(function (m) {
+      var items = groups[m];
+      var sum = 0;
+      items.forEach(function (d) { sum += d.netKrw; });
+      html += '<div class="record-month"><span>' + C.monthLabelKo(m) + ' · ' + items.length + '건</span>'
+        + '<span class="sum">+' + C.fmtInt(sum) + '원</span></div>';
+      items.forEach(function (d) {
+        var usd = d.currency === 'USD';
+        var title = d.symbol || d.name || '배당';
+        var nm = d.symbol && d.name && d.name !== d.symbol ? '<span class="nm">' + esc(d.name) + '</span>' : '';
+        var calc = usd
+          ? '세전 ' + C.fmtUsd(d.gross) + ' · 세금 ' + C.fmtUsd(d.tax)
+          : (d.tax ? '세금 ' + C.fmtWon(d.tax) : '세금 없음');
+        html += '<button type="button" class="record" data-dv="' + esc(d.id) + '">'
+          + '<div class="record-title"><span class="badge dividend">배당</span>'
+          + '<span class="sym">' + esc(title) + '</span>' + nm + '</div>'
+          + '<div class="record-sub"><span>' + C.dayLabel(d.date) + '</span><span>·</span><span>' + esc(d.account) + '</span>'
+          + '<span>·</span><span>' + calc + '</span></div>'
+          + '<div class="record-amount dividend">+' + C.fmtInt(d.netKrw) + '원'
+          + (usd ? '<span class="sub">' + C.fmtUsd(d.net) + ' · ' + C.fmtRate(d.fx) + '원</span>' : '')
+          + '</div>'
+          + (d.memo ? '<div class="record-memo">' + esc(d.memo) + '</div>' : '')
+          + '</button>';
+      });
+    });
+    el.dvList.innerHTML = html;
+  }
+
+  function renderDividendBars(s) {
+    var months = s.months;
+    if (!months.length) {
+      el.dvBars.innerHTML = '<p class="empty-mini">배당을 남기면 달마다 막대로 보여요.</p>';
+      return;
+    }
+    var vals = months.map(function (m) { return s.byMonth[m].netKrw; });
+    var maxV = Math.max.apply(null, vals) || 1;
+    var colW = 48;
+    var W = Math.max(months.length * colW, 300);
+    var H = 150;
+    var top = 22, bottom = 30;
+    var plotH = H - top - bottom;
+    var base = H - bottom;
+    var offset = Math.max(0, (W - months.length * colW) / 2);
+    var out = '<div class="bars-scroll"><svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="월별 배당금 막대 그래프" style="width:' + W + 'px">';
+    out += '<line class="zero" x1="6" y1="' + base + '" x2="' + (W - 6) + '" y2="' + base + '"/>';
+    months.forEach(function (m, i) {
+      var v = s.byMonth[m].netKrw;
+      var h = (v / maxV) * plotH;
+      var x = offset + i * colW + (colW - 26) / 2;
+      var y = base - h;
+      out += '<rect class="bar-up" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="26" height="' + Math.max(2, h).toFixed(1) + '" rx="5">'
+        + '<title>' + C.monthLabelKo(m) + ' ' + C.fmtWon(v) + '</title></rect>';
+      out += '<text class="bar-value" x="' + (offset + i * colW + colW / 2).toFixed(1) + '" y="' + Math.max(12, y - 5).toFixed(1) + '" text-anchor="middle">' + (v ? C.fmtCompact(v) : '0') + '</text>';
+      out += '<text class="bar-label" x="' + (offset + i * colW + colW / 2).toFixed(1) + '" y="' + (H - 9) + '" text-anchor="middle">' + m.slice(5, 7) + '월</text>';
+    });
+    out += '</svg></div>';
+    el.dvBars.innerHTML = out;
+    var sc = el.dvBars.querySelector('.bars-scroll');
+    if (sc && sc.scrollWidth > sc.clientWidth) sc.scrollLeft = sc.scrollWidth;
+  }
+
   /* ---------------- 실현손익 ---------------- */
 
   function wonText(v) {
@@ -1876,6 +1996,158 @@
     commit();
     closeModal(el.exchangeModal);
     toast('환전 기록을 삭제했어요.');
+  }
+
+  /* ---------------- 배당 모달 ---------------- */
+
+  var dvTouch = {};
+  var dvSeq = 0;
+
+  function dvDecimals() { return form.dividend.currency === 'USD' ? 2 : 0; }
+
+  function numText(v, dec) {
+    return dec ? Number(v).toFixed(dec) : String(Math.round(Number(v) || 0));
+  }
+
+  function dividendValues() {
+    var dec = dvDecimals();
+    function pick(node) { return dec ? C.round(C.toNumber(node.value), 2) : Math.round(C.toNumber(node.value)); }
+    return {
+      gross: pick(el.dvfGross),
+      tax: pick(el.dvfTax),
+      net: pick(el.dvfNet),
+      fx: C.round(C.toNumber(el.dvfFx.value), 2)
+    };
+  }
+
+  function openDividend(id) {
+    var d = id ? (state.data.dividends || []).filter(function (v) { return v.id === id; })[0] : null;
+    state.dividendEditId = d ? d.id : null;
+    dvTouch = {};
+    dvSeq = 0;
+    var acc = state.account;
+    if (!acc || acc === C.ALL || state.data.accounts.indexOf(acc) < 0) acc = state.data.accounts[0];
+    form.dividend.account = d ? d.account : acc;
+    form.dividend.currency = d ? d.currency : 'USD';
+    var dec = dvDecimals();
+
+    el.dvTitle.textContent = d ? '배당 수정' : '배당 추가';
+    el.dvfAccounts.innerHTML = chipHTML(state.data.accounts, form.dividend.account, 'acc');
+    setSeg(el.dvfCurrency, 'data-cur', form.dividend.currency);
+    el.dvfDate.value = d ? d.date : C.todayISO();
+    el.dvfName.value = d ? d.name : '';
+    el.dvfSymbol.value = d ? d.symbol : '';
+    el.dvfGross.value = d ? numText(d.gross, dec) : '';
+    el.dvfTax.value = d && d.tax ? numText(d.tax, dec) : '';
+    el.dvfNet.value = d ? numText(d.net, dec) : '';
+    el.dvfFx.value = d && d.currency === 'USD' && d.fx ? C.fmtRate(d.fx) : C.fmtRate(state.data.settings.usdRate);
+    el.dvfMemo.value = d ? d.memo : '';
+    el.dvfFxField.hidden = form.dividend.currency !== 'USD';
+    el.dvfDelete.hidden = !d;
+    el.dvfError.hidden = true;
+    updateDividendPreview();
+    openModal(el.dividendModal, d ? null : '#dvf-gross');
+  }
+
+  /* 세전·세금·세후 중 하나를 고치면 나머지 한 칸을 맞춰 줍니다. */
+  function recalcDividend(edited) {
+    dvSeq += 1;
+    dvTouch[edited] = dvSeq;
+    var dec = dvDecimals();
+    var v = dividendValues();
+    if (edited === 'net') {
+      if (v.gross > 0) {
+        var tax = C.round(v.gross - v.net, dec);
+        el.dvfTax.value = tax > 0 ? numText(tax, dec) : '';
+      }
+    } else {
+      if (v.gross > 0) {
+        var net = C.round(v.gross - v.tax, dec);
+        el.dvfNet.value = net >= 0 ? numText(net, dec) : '';
+      }
+    }
+    updateDividendPreview();
+  }
+
+  function updateDividendPreview() {
+    var usd = form.dividend.currency === 'USD';
+    var v = dividendValues();
+    var defaultText = '세전·세금·세후 중 둘만 넣으면 나머지가 자동으로 계산돼요.';
+    if (!v.net && !v.gross && !v.tax) {
+      el.dvLive.textContent = '—';
+      el.dvfPreview.textContent = defaultText;
+      return;
+    }
+    var krw = usd ? (v.fx > 0 ? Math.round(v.net * v.fx) : 0) : v.net;
+    var grossT = usd ? C.fmtUsd(v.gross) : C.fmtWon(v.gross);
+    var taxT = usd ? C.fmtUsd(v.tax) : C.fmtWon(v.tax);
+    var netT = usd ? C.fmtUsd(v.net) : C.fmtWon(v.net);
+    el.dvfPreview.innerHTML = '세전 <b>' + esc(grossT) + '</b> · 세금 <b>' + esc(taxT) + '</b> · 세후 <b>' + esc(netT) + '</b>'
+      + (usd ? (krw ? ' → <b>' + esc(C.fmtWon(krw)) + '</b>' : ' · 환율을 넣으면 원화가 계산돼요') : '');
+    el.dvLive.textContent = '세후 ' + netT + (usd && krw ? ' · ' + C.fmtWon(krw) : '');
+  }
+
+  function dvError(m) { el.dvfError.textContent = m; el.dvfError.hidden = false; }
+
+  function saveDividend() {
+    el.dvfError.hidden = true;
+    var usd = form.dividend.currency === 'USD';
+    var v = dividendValues();
+    if (!form.dividend.account) return dvError('계좌를 골라 주세요.');
+    if (!el.dvfDate.value) return dvError('지급일을 넣어 주세요.');
+    if (!(v.net > 0)) return dvError('세후 금액을 넣어 주세요.');
+    if (!(v.gross >= v.net)) return dvError('세전 금액이 세후보다 작아요. 금액을 확인해 주세요.');
+    if (usd && !(v.fx > 0)) return dvError('적용 환율을 넣어 주세요.');
+
+    var existing = state.dividendEditId
+      ? (state.data.dividends || []).filter(function (x) { return x.id === state.dividendEditId; })[0]
+      : null;
+    var item = C.normalizeDividend({
+      id: state.dividendEditId || C.newId('d'),
+      date: el.dvfDate.value,
+      account: form.dividend.account,
+      currency: form.dividend.currency,
+      symbol: el.dvfSymbol.value.trim(),
+      name: el.dvfName.value.trim(),
+      gross: v.gross,
+      tax: v.tax,
+      net: v.net,
+      fx: usd ? v.fx : 0,
+      cashIncluded: existing ? existing.cashIncluded : false,
+      memo: el.dvfMemo.value.trim(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString()
+    }, state.data.settings);
+    if (!item) return dvError('내용을 확인해 주세요.');
+
+    if (!state.data.dividends) state.data.dividends = [];
+    if (existing) {
+      state.data.dividends = state.data.dividends.map(function (x) { return x.id === item.id ? item : x; });
+    } else {
+      state.data.dividends.push(item);
+    }
+    commit();
+    closeModal(el.dividendModal);
+    toast(existing ? '배당 기록을 고쳤어요.' : '배당을 기록했어요. 예수금에 더했어요.');
+  }
+
+  async function removeDividend(id) {
+    var d = (state.data.dividends || []).filter(function (v) { return v.id === id; })[0];
+    if (!d) return;
+    var ok = await askConfirm({
+      title: '배당 기록을 삭제할까요?',
+      message: C.dayLabel(d.date) + ' ' + d.account + ' ' + (d.symbol || d.name || '배당') + ' '
+        + C.fmtWon(d.netKrw) + ' 기록을 지워요. 예수금·총자본과 누적 배당금에서도 빠져요.',
+      okText: '삭제'
+    });
+    if (!ok) return;
+    state.data.dividends = (state.data.dividends || []).filter(function (v) { return v.id !== id; });
+    if (!state.data.deleted) state.data.deleted = {};
+    if (!state.data.deleted.dividends) state.data.deleted.dividends = {};
+    state.data.deleted.dividends[id] = new Date().toISOString();
+    if (state.dividendEditId === id) state.dividendEditId = null;
+    commit();
+    closeModal(el.dividendModal);
+    toast('배당 기록을 삭제했어요.');
   }
 
   /* ---------------- 실현손익 모달 ---------------- */
@@ -2475,6 +2747,44 @@
     el.xfSave.addEventListener('click', saveExchange);
     el.xfDelete.addEventListener('click', function () { if (state.exchangeEditId) removeExchange(state.exchangeEditId); });
 
+    /* 배당 */
+    el.btnDividend.addEventListener('click', function () { openDividend(); });
+    el.dvList.addEventListener('click', function (e) {
+      var row = e.target.closest('[data-dv]');
+      if (row) openDividend(row.getAttribute('data-dv'));
+    });
+    el.dvClose.addEventListener('click', function () { closeModal(el.dividendModal); });
+    el.dividendModal.addEventListener('click', function (e) { if (e.target === el.dividendModal) closeModal(el.dividendModal); });
+    el.dvfAccounts.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-acc]');
+      if (!b) return;
+      form.dividend.account = state.data.accounts[Number(b.getAttribute('data-acc'))];
+      el.dvfAccounts.innerHTML = chipHTML(state.data.accounts, form.dividend.account, 'acc');
+    });
+    el.dvfCurrency.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cur]');
+      if (!b) return;
+      form.dividend.currency = b.getAttribute('data-cur');
+      setSeg(el.dvfCurrency, 'data-cur', form.dividend.currency);
+      el.dvfFxField.hidden = form.dividend.currency !== 'USD';
+      if (form.dividend.currency === 'USD' && !C.toNumber(el.dvfFx.value)) {
+        el.dvfFx.value = C.fmtRate(state.data.settings.usdRate);
+      }
+      updateDividendPreview();
+    });
+    el.dvfGross.addEventListener('input', function () { recalcDividend('gross'); });
+    el.dvfTax.addEventListener('input', function () { recalcDividend('tax'); });
+    el.dvfNet.addEventListener('input', function () { recalcDividend('net'); });
+    el.dvfFx.addEventListener('input', updateDividendPreview);
+    [el.dvfGross, el.dvfTax, el.dvfNet, el.dvfFx].forEach(function (n) {
+      n.addEventListener('focusout', function () {
+        var v = C.toNumber(n.value);
+        if (v > 0) n.value = n === el.dvfFx ? C.round(v, 2).toFixed(2) : numText(C.round(v, dvDecimals()), dvDecimals());
+      });
+    });
+    el.dvfSave.addEventListener('click', saveDividend);
+    el.dvfDelete.addEventListener('click', function () { if (state.dividendEditId) removeDividend(state.dividendEditId); });
+
     /* 매매 모달 */
     el.tradeClose.addEventListener('click', function () { closeModal(el.tradeModal); });
     el.tradeModal.addEventListener('click', function (e) { if (e.target === el.tradeModal) closeModal(el.tradeModal); });
@@ -2706,6 +3016,7 @@
       app: 'app', summary: 'summary', btnSync: 'btn-sync', syncDot: 'sync-dot',
       btnSettings: 'btn-settings', btnLock: 'btn-lock', accountChips: 'account-chips', tabs: 'tabs',
       viewAssets: 'view-assets', viewTrades: 'view-trades', viewCash: 'view-cash', viewExchange: 'view-exchange', viewPnl: 'view-pnl',
+      viewDividend: 'view-dividend',
       heroCard: 'hero-card', heroAsOf: 'hero-asof', heroTotal: 'hero-total', heroDeposit: 'hero-deposit',
       heroPl: 'hero-pl', heroPct: 'hero-pct', heroNote: 'hero-note',
       legend: 'legend', chartWrap: 'chart-wrap', chart: 'chart', chartTip: 'chart-tip', chartEmpty: 'chart-empty',
@@ -2723,6 +3034,14 @@
       cashBars: 'cash-bars', cashSub: 'cash-sub', cashList: 'cash-list',
       xNetUsd: 'x-net-usd', xAsOf: 'x-asof', xNetKrw: 'x-net-krw', xAvgRate: 'x-avg-rate',
       xNote: 'x-note', xSub: 'x-sub', xList: 'x-list', btnExchange: 'btn-exchange',
+      dvTotal: 'dv-total', dvUsd: 'dv-usd', dvAsOf: 'dv-asof', dvYear: 'dv-year', dvYearLabel: 'dv-year-label',
+      dvYearSub: 'dv-year-sub', dvMonth: 'dv-month', dvMonthSub: 'dv-month-sub', dvNote: 'dv-note',
+      dvSub: 'dv-sub', dvList: 'dv-list', dvBars: 'dv-bars', btnDividend: 'btn-dividend',
+      dividendModal: 'dividend-modal', dvTitle: 'dv-title', dvLive: 'dv-live', dvClose: 'dv-close',
+      dvForm: 'dv-form', dvfAccounts: 'dvf-accounts', dvfCurrency: 'dvf-currency', dvfDate: 'dvf-date',
+      dvfName: 'dvf-name', dvfSymbol: 'dvf-symbol', dvfGross: 'dvf-gross', dvfTax: 'dvf-tax',
+      dvfNet: 'dvf-net', dvfFx: 'dvf-fx', dvfFxField: 'dvf-fx-field', dvfPreview: 'dvf-preview',
+      dvfMemo: 'dvf-memo', dvfError: 'dvf-error', dvfDelete: 'dvf-delete', dvfSave: 'dvf-save',
       exchangeModal: 'exchange-modal', xTitle: 'x-title', xLive: 'x-live', xClose: 'x-close',
       xfAccounts: 'xf-accounts', xfDirection: 'xf-direction', xfDate: 'xf-date',
       xfKrw: 'xf-krw', xfUsd: 'xf-usd', xfRate: 'xf-rate', xfPreview: 'xf-preview',

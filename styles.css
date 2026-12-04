@@ -368,7 +368,7 @@ h1 {
   top: 6px;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 2px;
   padding: 4px;
   margin: 2px 0 0;
@@ -406,11 +406,14 @@ h1 {
   overflow: hidden;
   text-overflow: clip;
 }
+.tab-short { display: none; }
 
-/* 환전 탭까지 다섯 개라 좁은 화면에서는 글자만 남깁니다. */
+/* 탭이 여섯 개라 좁은 화면에서는 이모지를 숨기고 긴 이름은 짧게 보여 줍니다. */
 @media (max-width: 430px) {
   .tab-emoji { display: none; }
-  .tab { font-size: 12px; letter-spacing: -.6px; }
+  .tab { font-size: 11.5px; letter-spacing: -.5px; padding: 0; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
 }
 
 /* ---------------- 현재가 새로고침 ---------------- */
@@ -590,6 +593,16 @@ h1 {
   color: var(--ink-3);
   padding: 5px 0 3px;
 }
+
+.hero-value-sub {
+  margin: 3px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -.1px;
+  font-variant-numeric: tabular-nums;
+}
+.hero-value-sub:empty { display: none; }
 
 .hero-meta {
   display: grid;
@@ -1099,6 +1112,7 @@ h1 {
 }
 .record-amount.deposit { color: var(--up); }
 .record-amount.withdraw { color: var(--down); }
+.record-amount.dividend { color: var(--mint-ink); }
 
 /* ---------------- 환전 내역 ---------------- */
 
@@ -1180,6 +1194,7 @@ h1 {
 .badge.withdraw { background: var(--peach); color: var(--peach-ink); }
 .badge.krw_to_usd { background: var(--mint); color: var(--mint-ink); }
 .badge.usd_to_krw { background: var(--peach); color: var(--peach-ink); }
+.badge.dividend { background: var(--butter); color: var(--butter-ink); }
 
 .record-memo {
   grid-column: 1 / -1;

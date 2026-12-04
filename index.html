@@ -96,7 +96,7 @@
         <span class="tab-emoji" aria-hidden="true">📊</span><span class="tab-text">자산</span>
       </button>
       <button type="button" class="tab" role="tab" id="tab-trades" aria-selected="false" data-view="trades">
-        <span class="tab-emoji" aria-hidden="true">💹</span><span class="tab-text">매매·보유</span>
+        <span class="tab-emoji" aria-hidden="true">💹</span><span class="tab-text"><span class="tab-long">매매·보유</span><span class="tab-short">매매</span></span>
       </button>
       <button type="button" class="tab" role="tab" id="tab-cash" aria-selected="false" data-view="cash">
         <span class="tab-emoji" aria-hidden="true">💵</span><span class="tab-text">입출금</span>
@@ -106,6 +106,9 @@
       </button>
       <button type="button" class="tab" role="tab" id="tab-exchange" aria-selected="false" data-view="exchange">
         <span class="tab-emoji" aria-hidden="true">💱</span><span class="tab-text">환전</span>
+      </button>
+      <button type="button" class="tab" role="tab" id="tab-dividend" aria-selected="false" data-view="dividend">
+        <span class="tab-emoji" aria-hidden="true">💰</span><span class="tab-text">배당</span>
       </button>
     </nav>
 
@@ -336,6 +339,49 @@
           <button type="button" class="btn-add" id="btn-exchange">+ 환전</button>
         </div>
         <div class="x-list" id="x-list"></div>
+      </div>
+    </section>
+
+    <!-- 배당 -->
+    <section class="view" id="view-dividend" role="tabpanel" aria-labelledby="tab-dividend" hidden>
+      <div class="hero" id="dv-hero">
+        <div class="hero-top">
+          <span class="hero-label">총 누적 세후 배당금</span>
+          <span class="hero-asof" id="dv-asof"></span>
+        </div>
+        <strong class="hero-value" id="dv-total">—</strong>
+        <p class="hero-value-sub" id="dv-usd"></p>
+        <div class="hero-meta">
+          <div class="hero-meta-item">
+            <span id="dv-year-label">올해 배당금</span>
+            <b id="dv-year">—</b>
+            <small id="dv-year-sub"></small>
+          </div>
+          <div class="hero-meta-item">
+            <span>이번 달 배당금</span>
+            <b id="dv-month">—</b>
+            <small id="dv-month-sub"></small>
+          </div>
+        </div>
+        <p class="hero-note" id="dv-note"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h2>월별 배당금</h2><p class="card-sub">세후 원화 기준</p></div>
+        </div>
+        <div class="bars" id="dv-bars"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>배당 내역</h2>
+            <p class="card-sub" id="dv-sub"></p>
+          </div>
+          <button type="button" class="btn-add" id="btn-dividend">+ 배당</button>
+        </div>
+        <div class="record-list" id="dv-list"></div>
       </div>
     </section>
   </main>
@@ -721,6 +767,79 @@
     <div class="sheet-actions">
       <button type="button" class="btn-danger-soft" id="xf-delete" hidden>삭제</button>
       <button type="button" class="btn-primary wide" id="xf-save">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 배당 추가/수정 ===================== -->
+<div class="modal" id="dividend-modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dv-title">
+    <div class="sheet-head">
+      <div>
+        <h2 id="dv-title">배당 추가</h2>
+        <p class="snap-live" id="dv-live">—</p>
+      </div>
+      <button type="button" class="icon-btn" id="dv-close" aria-label="닫기">×</button>
+    </div>
+    <form class="form-body" id="dv-form" novalidate>
+      <div class="field">
+        <label>계좌</label>
+        <div class="chips select-chips" id="dvf-accounts" role="group" aria-label="계좌 선택"></div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="dvf-date">지급일</label>
+          <input class="input" id="dvf-date" type="date">
+        </div>
+        <div class="field">
+          <label>통화</label>
+          <div class="seg seg-2" id="dvf-currency" role="group" aria-label="통화">
+            <button type="button" data-cur="USD" class="is-on">달러</button>
+            <button type="button" data-cur="KRW">원화</button>
+          </div>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="dvf-name">종목명</label>
+          <input class="input" id="dvf-name" type="text" placeholder="예: JEPQ" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="dvf-symbol">티커</label>
+          <input class="input" id="dvf-symbol" type="text" placeholder="예: JEPQ" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="dvf-gross">세전 금액</label>
+          <input class="input num" id="dvf-gross" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="dvf-tax">세금</label>
+          <input class="input num" id="dvf-tax" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="dvf-net">세후 금액</label>
+          <input class="input num" id="dvf-net" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field" id="dvf-fx-field">
+          <label for="dvf-fx">적용 환율(원/$)</label>
+          <input class="input num" id="dvf-fx" inputmode="decimal" placeholder="1319.40">
+        </div>
+      </div>
+      <div class="amount-preview" id="dvf-preview">세전·세금·세후 중 둘만 넣으면 나머지가 자동으로 계산돼요.</div>
+      <div class="field">
+        <label for="dvf-memo">메모</label>
+        <input class="input" id="dvf-memo" type="text" placeholder="선택 (예: 55주 분배금)" autocomplete="off">
+      </div>
+      <p class="form-hint">배당은 인출하지 않고 예수금에 더해집니다. 저장하면 예수금과 총자본에 반영돼요.</p>
+      <p class="form-error" id="dvf-error" hidden></p>
+    </form>
+    <div class="sheet-actions">
+      <button type="button" class="btn-danger-soft" id="dvf-delete" hidden>삭제</button>
+      <button type="button" class="btn-primary wide" id="dvf-save">저장</button>
     </div>
   </div>
 </div>
